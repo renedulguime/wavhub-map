@@ -1,0 +1,31 @@
+name: Deploy to Railway
+
+# Deploys code changes. (The weekly data build deploys by itself at the end of build-data.yml.)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'services/**'
+
+concurrency:
+  group: railway-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Deploy changed services
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo services/map services/routing)
+          SERVICES=""
+          if echo "$CHANGED" | grep -q '^services/map' || [ "${{ github.event_name }}" = workflow_dispatch ]; then SERVICES="$SERVICES map"; fi
+          if echo "$CHANGED" | grep -q '^services/routing' || [ "${{ github.event_name }}" = workflow_dispatch ]; then SERVICES="$SERVICES routing"; fi
+          if [ -z "$SERVICES" ]; then echo "Nothing to deploy"; exit 0; fi
+          bash scripts/railway-deploy.sh "${{ github.sha }}" $SERVICES

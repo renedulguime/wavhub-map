@@ -52,8 +52,7 @@ baked into the Docker image, so no Railway volume is needed.
    Hobby plan. Until it is running, the map hides nothing but shows "routing off" and the
    directions panel explains that routing is offline.
 
-Every weekly data build commits a new `data-version.txt`, which makes Railway rebuild both services
-with fresh OpenStreetMap data automatically.
+**Automatic deploys.** Railway is not connected to this repo through its GitHub app, so a push does not deploy by itself. Two workflows do it through the Railway API (`scripts/railway-deploy.sh`): `deploy.yml` on every push that touches `services/`, and `build-data.yml` after each weekly data build. Both need a repository secret `RAILWAY_TOKEN` holding a Railway *project token* (Railway dashboard → project → Settings → Tokens). Without the secret they skip the deploy with a warning.
 
 ### Map service variables
 

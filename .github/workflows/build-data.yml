@@ -70,7 +70,9 @@ jobs:
           if [ -f valhalla_tiles.tar ]; then gh release upload data-latest valhalla_tiles.tar --clobber; fi
           gh release edit data-latest --notes "$NOTES"
 
-      - name: Trigger Railway redeploy
+      - name: Commit data version and deploy to Railway
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
         run: |
           STAMP=$(date -u +%Y-%m-%dT%H:%MZ)
           echo "$STAMP" > services/map/data-version.txt
@@ -81,6 +83,10 @@ jobs:
           git commit -m "Map data refresh $STAMP"
           git pull --rebase
           git push
+          # pushes made by a workflow do not start other workflows, so deploy from here
+          SERVICES=map
+          if [ -f data/dist/valhalla_tiles.tar ]; then SERVICES="map routing"; fi
+          bash scripts/railway-deploy.sh "$(git rev-parse HEAD)" $SERVICES
 
       - name: Report routing failure
         if: steps.routing.outcome == 'failure'
