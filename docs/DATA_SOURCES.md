@@ -1,0 +1,49 @@
+# Data sources
+
+## What is in WAVHub Map today
+
+| Dataset | Used for | Source | Licence |
+| --- | --- | --- | --- |
+| **OpenStreetMap Philippines** (full country extract, updated daily, ~615 MB `.osm.pbf`) | Everything: roads, buildings, POIs, land use, boundaries, routing graph | [Geofabrik](https://download.geofabrik.de/asia/philippines.html) | ODbL 1.0 |
+| **Photon / Nominatim Philippines dump** (OSM addresses already resolved to street → barangay → city → province, weekly) | Search index, reverse geocoding, nearby | [GraphHopper Photon downloads](https://download1.graphhopper.com/public/asia/philippines/) | ODbL 1.0 (derived from OSM) |
+| **OSM water polygons** | Clean coastlines / sea at every zoom | [osmdata.openstreetmap.de](https://osmdata.openstreetmap.de/data/water-polygons.html) | ODbL 1.0 |
+| **Natural Earth** | Low-zoom country outlines, oceans, labels | [naturalearthdata.com](https://www.naturalearthdata.com/) | Public domain |
+| **OSM lake centerlines** | Lake labels | [lukasmartinelli/osm-lakelines](https://github.com/lukasmartinelli/osm-lakelines) | ODbL 1.0 |
+| **Noto Sans** glyphs | Map labels | [openmaptiles/fonts](https://github.com/openmaptiles/fonts) | OFL 1.1 |
+
+There is only one OpenStreetMap database. Every "OSM Philippines map" (Geofabrik, HOT exports,
+OpenStreetMap PH community extracts, BBBike, Protomaps downloads…) is a cut of that same data, so
+merging them adds nothing: the Geofabrik country extract already *is* the complete, current OSM
+Philippines. What makes the map "smart" is how much of that data we use — and we use all of it:
+tiles, addresses, POIs and the road graph all come from the same weekly snapshot.
+
+## Software (all open source, self-hosted)
+
+| Part | Project | Licence |
+| --- | --- | --- |
+| Tile generation | [Planetiler](https://github.com/onthegomap/planetiler) + OpenMapTiles schema | Apache-2.0 / BSD-3 + CC-BY (schema) |
+| Tile storage | [PMTiles](https://github.com/protomaps/PMTiles) | BSD-3 |
+| Map rendering | [MapLibre GL JS](https://maplibre.org/) | BSD-3 |
+| Routing | [Valhalla](https://github.com/valhalla/valhalla) | MIT |
+| Search | WAVHub's own (SQLite FTS5 + R-tree, this repo) | — |
+
+## Datasets that could be added later (not OSM)
+
+These are different databases with their own licences and need a proper conflation step
+(matching against OSM so places are not duplicated) before they can be merged:
+
+- **Overture Maps – Places** (~millions of extra PH businesses from Meta/Microsoft; CDLA-Permissive 2.0)
+  → more POIs in search. Quality varies; needs de-duplication against OSM.
+- **Overture / Microsoft / Google Open Buildings** → building footprints in rural areas OSM has not mapped yet.
+- **PSA PSGC** (official region / province / city / barangay codes) → attach official codes to
+  search results for forms and reports.
+- **NAMRIA / PhilGIS / HDX administrative boundaries** → official barangay polygons where OSM is incomplete.
+- **Terrain (Copernicus DEM / SRTM)** → hillshade, contours and elevation-aware bike/walk routing.
+- **GTFS feeds** (LRT/MRT, EDSA Carousel, P2P where published) → public-transport routing in Valhalla.
+- **Satellite imagery** — no free, redistributable high-resolution source exists for self-hosting;
+  Sentinel-2 cloudless (10 m) is the realistic open option.
+
+## Attribution rule
+
+Wherever the map, search results or routes are shown, keep **"© OpenStreetMap contributors"**
+visible. The built-in styles and the web app already do this.

@@ -1,0 +1,86 @@
+# WAVHub Map
+
+WAVHub's own map of the Philippines, built from OpenStreetMap and served entirely from our own
+servers — no Google Maps, no Mapbox, no per-request fees.
+
+| Feature | How |
+| --- | --- |
+| Map (pan/zoom, light / dark / streets styles, 3D buildings, English / Filipino / local labels) | Own vector tiles (`ph.pmtiles`, OpenMapTiles schema) + own styles + own fonts |
+| Search-as-you-type: places, streets, barangays, cities, POIs — understands *botika, palengke, simbahan…* | Own geocoder (SQLite FTS5 index of ~860k places) |
+| "What's here?" — coordinates → house no., street, barangay, city, province, ZIP | Own reverse geocoder (R-tree) |
+| Nearby: hospital, botika, gas, ATM, food, grocery, police, school, hotel, church, terminal, parking, EV | Same index |
+| Directions: car, motorcycle, tricycle, bike, walk, truck, bus · alternatives · avoid tolls/ferries · multi-stop | Valhalla routing service |
+| Reachable area (isochrones), distance matrix, stop-order optimisation, GPS trace snapping | Valhalla |
+| Measure distance, share links, embed (`?embed=1`), installable PWA, long-press / right-click menu | Web app |
+| Developer API + drop-in MapLibre style URLs for web, Android, iOS, Flutter | See `/docs` on the running server |
+
+## How it fits together
+
+```
+GitHub Actions (weekly, free)                         Railway
+┌──────────────────────────────────┐                  ┌───────────────────────────────┐
+│ OSM Philippines extract (Geofabrik)                 │ map service  (services/map)   │
+│   ├─ Planetiler  → ph.pmtiles    │  release assets  │  tiles, styles, fonts, search,│
+│   ├─ build-search → search.db    │ ───────────────► │  web app, /api/*              │
+│   ├─ fonts       → fonts.tar.gz  │  "data-latest"   ├───────────────────────────────┤
+│   └─ Valhalla    → valhalla_tiles.tar               │ routing service (optional)    │
+└──────────────────────────────────┘                  │  services/routing (Valhalla)  │
+                                                      └───────────────────────────────┘
+```
+
+The heavy work (building tiles and indexes needs ~4 GB RAM) runs in GitHub Actions. Railway only
+*serves* the finished files, which is why the map service fits the free plan (0.5 GB RAM). The data is
+baked into the Docker image, so no Railway volume is needed.
+
+## Deploy to Railway
+
+1. **Push this repo to GitHub.** The data release must be downloadable without a login, so the repo
+   has to be public (it contains no secrets — only code and open map data).
+2. **Build the data once:** GitHub → *Actions* → *Build Philippines map data* → *Run workflow*
+   (about 30–60 minutes). It publishes the `data-latest` release and re-runs every Sunday.
+3. **Railway → New Project → Deploy from GitHub repo**, pick this repo, then in the service settings:
+   - *Root Directory*: `services/map`
+   - *Variables*: `DATA_BASE_URL = https://github.com/<owner>/<repo>/releases/download/data-latest`
+   - *Networking*: Generate Domain (port `8080`)
+4. Open the domain. `/api/status` shows the data dates; `/docs` documents the API.
+5. **Routing (optional, second service in the same project):** *New → GitHub Repo* (same repo),
+   *Root Directory* `services/routing`, the same `DATA_BASE_URL` variable, no public domain needed.
+   Then on the **map** service add `VALHALLA_URL = http://<routing-service-name>.railway.internal:8002`
+   and set the routing service variable `PORT = 8002`.
+   Valhalla wants about 1 GB RAM for the whole country: it is the part most likely to need the
+   Hobby plan. Until it is running, the map hides nothing but shows "routing off" and the
+   directions panel explains that routing is offline.
+
+Every weekly data build commits a new `data-version.txt`, which makes Railway rebuild both services
+with fresh OpenStreetMap data automatically.
+
+### Map service variables
+
+| Variable | Purpose |
+| --- | --- |
+| `DATA_BASE_URL` | Where to download `ph.pmtiles`, `search.db`, `fonts.tar.gz` (the `data-latest` release URL) |
+| `VALHALLA_URL` | Routing service URL. Empty = routing off |
+| `MAP_API_KEYS` | Comma-separated keys. When set, outside callers of `/api/*` need `?key=` or `x-api-key` (the built-in web map does not) |
+| `TRUSTED_ORIGINS` | Comma-separated origins of your own web apps that may call the API without a key |
+| `RATE_LIMIT_PER_MINUTE` | Per-IP API limit (default 300) |
+| `PUBLIC_URL` | Force the public base URL used inside style JSON (normally auto-detected) |
+| `MAP_BRAND` | Name shown in the UI (default `WAVHub Map`) |
+
+## Run locally (Windows / macOS / Linux)
+
+Needs Node 24+ and Java 21+ (only for building tiles).
+
+```
+node scripts/build-tiles.mjs      # ~20-40 min, downloads the PH extract + helper datasets (~2 GB)
+node scripts/build-search.mjs     # ~2 min
+node scripts/build-fonts.mjs      # needs unzip and tar on PATH
+cd services/map && npm install && npm start     # http://localhost:8080
+```
+
+Building the routing graph needs Docker: `bash scripts/build-routing.sh`.
+
+## Data & licence
+
+See [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md). Map data © OpenStreetMap contributors, licensed
+ODbL — the attribution "© OpenStreetMap contributors" must stay visible on every map (the styles
+already include it).

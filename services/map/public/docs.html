@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WAVHub Map API</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <style>
+    :root { --bg: #fff; --fg: #1b1f24; --fg2: #5b6470; --line: #e1e5eb; --code: #f3f5f8; --accent: #0f6fff; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #14171c; --fg: #eceff3; --fg2: #9aa3af; --line: #333a45; --code: #1f242c; --accent: #4d94ff; } }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.55 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+    main { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
+    h1 { margin: 0 0 4px; } h2 { margin-top: 36px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+    h3 { margin: 22px 0 6px; font-size: 15px; }
+    h3 code { background: none; padding: 0; font-size: 14px; }
+    .m { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 5px; background: var(--accent); color: #fff; margin-right: 6px; }
+    p, li { color: var(--fg2); } a { color: var(--accent); }
+    code { background: var(--code); padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+    pre { background: var(--code); padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 13px; }
+    pre code { padding: 0; background: none; }
+    table { border-collapse: collapse; width: 100%; font-size: 14px; }
+    td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    .wrap { overflow-x: auto; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>WAVHub Map API</h1>
+  <p><a href="/">← Back to the map</a> · Base URL: <code id="base"></code></p>
+  <p>Everything is served from WAVHub's own server: map tiles, styles, fonts, search and routing. Map data © OpenStreetMap contributors (ODbL) — keep the attribution visible wherever the map is shown.</p>
+  <p>If the server has API keys turned on, add <code>?key=YOUR_KEY</code> or an <code>x-api-key</code> header to <code>/api/*</code> calls. Tiles, styles and fonts never need a key.</p>
+
+  <h2>Show the map in your app</h2>
+  <h3>Embed (no code)</h3>
+  <pre><code>&lt;iframe src="<span class="b"></span>/?embed=1#map=15/14.5547/121.0244" width="100%" height="420" style="border:0"&gt;&lt;/iframe&gt;</code></pre>
+  <h3>MapLibre GL JS (web), MapLibre Native (Android / iOS), Flutter, React Native</h3>
+  <pre><code>new maplibregl.Map({
+  container: 'map',
+  style: '<span class="b"></span>/styles/light.json',   // light | dark | streets
+  center: [121.0244, 14.5547], zoom: 13
+});</code></pre>
+  <div class="wrap"><table>
+    <tr><th>URL</th><th>What</th></tr>
+    <tr><td><code>/styles/{light|dark|streets}.json?lang=en&amp;3d=1</code></td><td>Map style. <code>lang</code>: <code>en</code>, <code>tl</code>, <code>local</code>. <code>3d=1</code> turns on 3D buildings.</td></tr>
+    <tr><td><code>/tiles.json</code></td><td>TileJSON for the vector tiles (OpenMapTiles schema, zoom 0–14, overzoom beyond).</td></tr>
+    <tr><td><code>/tiles/{z}/{x}/{y}.pbf</code></td><td>Vector tiles (works with Leaflet + maplibre-gl-leaflet, OpenLayers, QGIS).</td></tr>
+    <tr><td><code>/data/ph.pmtiles</code></td><td>Whole Philippines as one PMTiles file (range requests) for offline / mobile use.</td></tr>
+    <tr><td><code>/fonts/{fontstack}/{range}.pbf</code></td><td>Label fonts.</td></tr>
+  </table></div>
+
+  <h2>Search &amp; addresses</h2>
+  <h3><span class="m">GET</span><code>/api/search?q=sm megamall&amp;lon=121.05&amp;lat=14.58&amp;limit=10</code></h3>
+  <p>Search-as-you-type for places, streets, barangays, cities and POIs. Understands Filipino words (botika, palengke, simbahan, gasolinahan…). <code>lon</code>/<code>lat</code> are optional and make nearby results rank first.</p>
+  <h3><span class="m">GET</span><code>/api/reverse?lon=121.0509&amp;lat=14.5794</code></h3>
+  <p>Coordinates → nearest address: house number, street, barangay, city, province, ZIP.</p>
+  <h3><span class="m">GET</span><code>/api/nearby?category=hospital&amp;lon=121.02&amp;lat=14.55&amp;radius=3000</code></h3>
+  <p>Closest places of a category, sorted by distance. Categories: <code>/api/categories</code> (hospital, pharmacy, fuel, atm, food, grocery, police, school, hotel, church, transit, parking, ev) or any OSM value such as <code>fire_station</code>.</p>
+
+  <h2>Routing</h2>
+  <p>Modes: <code>car</code>, <code>motorcycle</code>, <code>tricycle</code>, <code>bike</code>, <code>walk</code>, <code>truck</code>, <code>bus</code>. These endpoints return <code>503</code> until the routing service is deployed.</p>
+  <h3><span class="m">GET</span><code>/api/route?points=121.0244,14.5547;120.9842,14.5995&amp;mode=car</code></h3>
+  <p>Turn-by-turn directions with up to 2 alternatives. 2–25 points as <code>lon,lat;lon,lat</code>. Options: <code>avoid_tolls=1</code>, <code>avoid_ferries=1</code>, <code>avoid_highways=1</code>, <code>language=en-US</code>. Also accepts <code>POST</code> with JSON <code>{"points": [[lon,lat],…], "mode": "car"}</code>. Returns distance, duration, GeoJSON line and steps.</p>
+  <h3><span class="m">GET</span><code>/api/isochrone?lon=121.02&amp;lat=14.55&amp;mode=car&amp;minutes=10,20,30</code></h3>
+  <p>GeoJSON polygons of the area reachable within N minutes (service areas, delivery zones).</p>
+  <h3><span class="m">POST</span><code>/api/matrix</code></h3>
+  <pre><code>{ "sources": [[121.02,14.55]], "targets": [[120.98,14.60],[121.05,14.58]], "mode": "motorcycle" }</code></pre>
+  <p>Travel time and distance between every source and target (nearest rider / branch).</p>
+  <h3><span class="m">POST</span><code>/api/optimize</code></h3>
+  <pre><code>{ "points": [[lon,lat], [lon,lat], [lon,lat], …], "mode": "car" }</code></pre>
+  <p>Best order to visit 3–50 stops (first and last stay fixed).</p>
+  <h3><span class="m">POST</span><code>/api/snap</code></h3>
+  <pre><code>{ "points": [[lon,lat], …], "mode": "car" }</code></pre>
+  <p>Snap a raw GPS trace to the road network (fleet tracking, trip distance).</p>
+
+  <h2>Status</h2>
+  <h3><span class="m">GET</span><code>/api/status</code></h3>
+  <p>Data dates, number of indexed places and whether routing is up.</p>
+</main>
+<script>
+  document.getElementById('base').textContent = location.origin;
+  document.querySelectorAll('.b').forEach((n) => { n.textContent = location.origin; });
+</script>
+</body>
+</html>

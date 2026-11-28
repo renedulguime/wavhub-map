@@ -1,0 +1,79 @@
+name: Build Philippines map data
+
+# Rebuilds tiles, the search index and the routing graph from the latest OpenStreetMap Philippines data,
+# publishes them as assets of the "data-latest" release, then bumps data-version.txt so Railway redeploys.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 18 * * 6' # Sundays 02:00 Philippine time
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-data
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Cache helper datasets (coastlines, Natural Earth, fonts)
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/sources/water-polygons-split-3857.zip
+            data/sources/natural_earth_vector.sqlite.zip
+            data/sources/lake_centerline.shp.zip
+            data/sources/fonts.zip
+            data/tools/planetiler.jar
+          key: map-helpers-v1
+
+      - name: Vector tiles (Planetiler)
+        run: node scripts/build-tiles.mjs --refresh --xmx=4g
+
+      - name: Search index
+        run: node --disable-warning=ExperimentalWarning scripts/build-search.mjs --refresh
+
+      - name: Fonts
+        run: node scripts/build-fonts.mjs
+
+      - name: Routing graph (Valhalla)
+        run: bash scripts/build-routing.sh
+
+      - name: Publish data release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd data/dist
+          ls -lh
+          STAMP=$(date -u +%Y-%m-%d)
+          NOTES="Built $STAMP from OpenStreetMap Philippines (Geofabrik extract). © OpenStreetMap contributors, ODbL."
+          gh release view data-latest >/dev/null 2>&1 || gh release create data-latest --title "Map data (latest)" --notes "$NOTES"
+          gh release upload data-latest ph.pmtiles search.db fonts.tar.gz valhalla_tiles.tar --clobber
+          gh release edit data-latest --notes "$NOTES"
+
+      - name: Trigger Railway redeploy
+        run: |
+          STAMP=$(date -u +%Y-%m-%dT%H:%MZ)
+          echo "$STAMP" > services/map/data-version.txt
+          echo "$STAMP" > services/routing/data-version.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add services/map/data-version.txt services/routing/data-version.txt
+          git commit -m "Map data refresh $STAMP"
+          git push

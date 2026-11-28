@@ -1,0 +1,21 @@
+{
+  "name": "wavhub-map",
+  "version": "1.0.0",
+  "private": true,
+  "description": "WAVHub Map - self-hosted OpenStreetMap server for the Philippines (tiles, styles, search, routing proxy, web UI)",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "fetch-data": "node --disable-warning=ExperimentalWarning src/fetch-data.js"
+  },
+  "dependencies": {
+    "compression": "^1.8.0",
+    "express": "^5.1.0",
+    "maplibre-gl": "6.20.0",
+    "pmtiles": "4.5.0"
+  }
+}

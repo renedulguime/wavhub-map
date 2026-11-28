@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>WAVHub Map</title>
+  <meta name="description" content="WAVHub Map – own OpenStreetMap of the Philippines: search, directions, nearby places." />
+  <meta name="theme-color" content="#0f6fff" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css" />
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <div id="map" aria-label="Map"></div>
+
+  <aside id="panel" class="panel">
+    <header class="brand">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z"/></svg>
+      <span id="brand-name">WAVHub Map</span>
+      <button id="panel-toggle" class="icon-btn" title="Hide panel" aria-label="Hide panel">▾</button>
+    </header>
+
+    <!-- SEARCH -->
+    <section id="view-search" class="view">
+      <div class="search-row">
+        <input id="q" type="search" placeholder="Search places, streets, barangays…" autocomplete="off" aria-label="Search" />
+        <button id="btn-directions" class="icon-btn" title="Directions" aria-label="Directions">
+          <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="m21.7 11.3-9-9a1 1 0 0 0-1.4 0l-9 9a1 1 0 0 0 0 1.4l9 9a1 1 0 0 0 1.4 0l9-9a1 1 0 0 0 0-1.4ZM14 14.5V12h-4v3H8v-4a1 1 0 0 1 1-1h5V7.5l3.5 3.5-3.5 3.5Z"/></svg>
+        </button>
+      </div>
+      <div id="chips" class="chips" aria-label="Nearby categories"></div>
+      <ul id="results" class="results" role="listbox"></ul>
+      <div id="place" class="place hidden"></div>
+    </section>
+
+    <!-- DIRECTIONS -->
+    <section id="view-route" class="view hidden">
+      <div class="route-head">
+        <button id="route-back" class="icon-btn" aria-label="Back">←</button>
+        <div id="modes" class="modes" role="tablist"></div>
+      </div>
+      <div id="stops" class="stops"></div>
+      <div class="route-actions">
+        <button id="add-stop" class="link-btn">+ Add stop</button>
+        <button id="swap" class="link-btn">⇅ Swap</button>
+        <label class="opt"><input type="checkbox" id="avoid-tolls" /> Avoid tolls</label>
+        <label class="opt"><input type="checkbox" id="avoid-ferries" /> Avoid ferries</label>
+      </div>
+      <ul id="stop-results" class="results"></ul>
+      <div id="routes" class="routes"></div>
+      <ol id="steps" class="steps"></ol>
+    </section>
+
+    <footer class="panel-foot">
+      <span id="data-info"></span>
+      <a href="/docs">API</a>
+    </footer>
+  </aside>
+
+  <!-- map tools -->
+  <div class="tools">
+    <button id="btn-layers" class="tool" title="Map style" aria-label="Map style">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="m12 3 10 5-10 5L2 8l10-5Zm-7.6 8.8L12 15.6l7.6-3.8L22 13l-10 5-10-5 2.4-1.2Zm0 5L12 20.6l7.6-3.8L22 18l-10 5-10-5 2.4-1.2Z"/></svg>
+    </button>
+    <button id="btn-measure" class="tool" title="Measure distance" aria-label="Measure distance">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M3 17.3 17.3 3l3.7 3.7L6.7 21 3 17.3Zm3.3-.7 1.4 1.4 1.4-1.4-1.4-1.4-1.4 1.4Zm2.8-2.8 1.4 1.4 2.1-2.1-1.4-1.4-2.1 2.1Zm3.5-3.5 1.4 1.4 1.4-1.4-1.4-1.4-1.4 1.4Zm2.8-2.8 1.4 1.4 2.1-2.1-1.4-1.4-2.1 2.1Z"/></svg>
+    </button>
+    <button id="btn-share" class="tool" title="Share this view" aria-label="Share this view">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M18 16a3 3 0 0 0-2.4 1.2l-6.7-3.4a3 3 0 0 0 0-1.6l6.7-3.4A3 3 0 1 0 15 7l-6.7 3.4a3 3 0 1 0 0 3.2L15 17a3 3 0 1 0 3-1Z"/></svg>
+    </button>
+  </div>
+
+  <div id="layers" class="popover hidden" role="dialog" aria-label="Map style">
+    <div class="pop-title">Map style</div>
+    <div id="theme-list" class="theme-list"></div>
+    <label class="opt"><input type="checkbox" id="opt-3d" /> 3D buildings</label>
+    <label class="opt">Labels
+      <select id="opt-lang">
+        <option value="en">English</option>
+        <option value="local">Local names</option>
+        <option value="tl">Filipino</option>
+      </select>
+    </label>
+  </div>
+
+  <div id="measure-box" class="measure hidden">
+    <span id="measure-text">Click the map to measure</span>
+    <button id="measure-clear" class="link-btn">Clear</button>
+    <button id="measure-done" class="link-btn">Done</button>
+  </div>
+
+  <div id="ctx" class="ctx hidden" role="menu"></div>
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,245 @@
+// WAVHub Map server: vector tiles, styles, fonts, geocoding API, routing API and the web map.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import compression from 'compression';
+import { config } from './config.js';
+import { TileStore } from './tiles.js';
+import { SearchIndex } from './search.js';
+import { Router, MODES } from './routing.js';
+import { buildStyle, THEME_NAMES } from './style.js';
+import { QUICK_CATEGORIES } from './categories.js';
+import { ensureData } from './fetch-data.js';
+
+const tiles = new TileStore(path.join(config.dataDir, 'ph.pmtiles'));
+const search = new SearchIndex(path.join(config.dataDir, 'search.db'));
+const router = new Router(config.valhallaUrl);
+const fontsDir = path.join(config.dataDir, 'fonts');
+const startedAt = new Date().toISOString();
+
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', true);
+
+// ---------- helpers ----------
+const baseUrl = (req) => process.env.PUBLIC_URL?.replace(/\/$/, '') || `${req.protocol}://${req.get('host')}`;
+
+const num = (v, min, max) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= min && n <= max ? n : null;
+};
+const lonLat = (lon, lat) => {
+  const x = num(lon, -180, 180);
+  const y = num(lat, -90, 90);
+  return x === null || y === null ? null : [x, y];
+};
+/** "lon,lat;lon,lat" or [[lon,lat],...] -> [[lon,lat],...] */
+const parsePoints = (v) => {
+  const arr = Array.isArray(v) ? v : String(v || '').split(';').map((p) => p.split(','));
+  const pts = arr.map((p) => lonLat(p[0], p[1]));
+  return pts.length && pts.every(Boolean) ? pts : null;
+};
+const bad = (res, msg) => res.status(400).json({ error: msg });
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+// ---------- middleware ----------
+app.use(compression({ filter: (req, res) => !req.path.startsWith('/tiles/') && compression.filter(req, res) }));
+app.use(express.json({ limit: '1mb' }));
+
+// Public map assets (tiles, styles, fonts) are open to every origin.
+app.use(['/tiles', '/tiles.json', '/styles', '/fonts', '/data'], (req, res, next) => {
+  res.set('access-control-allow-origin', '*');
+  next();
+});
+
+// Simple per-IP rate limit for the API
+const hits = new Map();
+setInterval(() => hits.clear(), 60_000).unref();
+function rateLimit(req, res, next) {
+  const n = (hits.get(req.ip) || 0) + 1;
+  hits.set(req.ip, n);
+  if (n > config.rateLimitPerMinute) return res.status(429).json({ error: 'Too many requests, slow down' });
+  next();
+}
+
+// API keys: when MAP_API_KEYS is set, outside callers need ?key= or an x-api-key header.
+// The built-in web map (same origin) and TRUSTED_ORIGINS don't need a key.
+function apiAuth(req, res, next) {
+  const origin = req.get('origin');
+  if (origin && (config.trustedOrigins.includes(origin) || !config.apiKeys.size)) res.set('access-control-allow-origin', origin);
+  else if (!config.apiKeys.size) res.set('access-control-allow-origin', '*');
+  res.set('access-control-allow-headers', 'content-type, x-api-key');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  if (!config.apiKeys.size) return next();
+  const key = req.get('x-api-key') || req.query.key;
+  if (key && config.apiKeys.has(key)) return next();
+  const self = baseUrl(req);
+  const from = origin || req.get('referer') || '';
+  if (from.startsWith(self) || config.trustedOrigins.some((o) => from.startsWith(o))) return next();
+  return res.status(401).json({ error: 'API key required (?key= or x-api-key header)' });
+}
+app.use('/api', rateLimit, apiAuth);
+
+// ---------- tiles ----------
+app.get('/tiles.json', (req, res) => {
+  if (!tiles.ready) return res.status(503).json({ error: 'Tiles not loaded yet' });
+  res.set('cache-control', 'public, max-age=3600');
+  res.json(tiles.tilejson(baseUrl(req)));
+});
+
+app.get('/tiles/:z/:x/:y.pbf', wrap(async (req, res) => {
+  const z = Number(req.params.z), x = Number(req.params.x), y = Number(req.params.y);
+  if (![z, x, y].every(Number.isInteger)) return res.sendStatus(400);
+  const tile = await tiles.get(z, x, y);
+  res.set('cache-control', 'public, max-age=86400');
+  if (!tile) return res.sendStatus(204);
+  res.set('content-type', 'application/x-protobuf');
+  if (tile.gzip) res.set('content-encoding', 'gzip');
+  res.send(tile.data);
+}));
+
+// Raw PMTiles archive (supports HTTP range requests) for offline/mobile clients
+app.use('/data', express.static(config.dataDir, { index: false, dotfiles: 'deny', extensions: false, setHeaders: (res) => res.set('cache-control', 'public, max-age=3600') }));
+
+// ---------- styles & fonts ----------
+app.get('/styles', (req, res) => res.json(THEME_NAMES.map((t) => ({ id: t, url: `${baseUrl(req)}/styles/${t}.json` }))));
+app.get('/styles/:theme.json', (req, res) => {
+  const theme = THEME_NAMES.includes(req.params.theme) ? req.params.theme : null;
+  if (!theme) return res.status(404).json({ error: `Unknown style. Use one of: ${THEME_NAMES.join(', ')}` });
+  const lang = /^[a-z]{2,3}$|^local$/.test(req.query.lang || '') ? req.query.lang : 'en';
+  res.set('cache-control', 'public, max-age=3600');
+  res.json(buildStyle({ theme, lang, baseUrl: baseUrl(req), brand: config.brand, buildings3d: req.query['3d'] === '1' }));
+});
+
+app.get('/fonts/:stack/:range.pbf', (req, res) => {
+  if (!/^\d+-\d+$/.test(req.params.range)) return res.sendStatus(400);
+  const fonts = req.params.stack.split(',').map((f) => f.trim()).concat('Noto Sans Regular');
+  for (const font of fonts) {
+    if (font.includes('..') || font.includes('/')) continue;
+    const file = path.join(fontsDir, font, `${req.params.range}.pbf`);
+    if (fs.existsSync(file)) {
+      res.set({ 'content-type': 'application/x-protobuf', 'cache-control': 'public, max-age=604800' });
+      return res.sendFile(file);
+    }
+  }
+  res.sendStatus(404);
+});
+
+// ---------- API: status ----------
+app.get('/api/status', wrap(async (req, res) => {
+  res.json({
+    name: config.brand,
+    started_at: startedAt,
+    tiles: tiles.ready ? { ready: true, minzoom: tiles.header.minZoom, maxzoom: tiles.header.maxZoom, built: tiles.metadata?.['planetiler:osm:osmosisreplicationtime'] || null } : { ready: false },
+    search: search.ready ? { ready: true, places: Number(search.meta.places), osm_data: search.meta.osm_timestamp, built: search.meta.built_at } : { ready: false },
+    routing: await router.status(),
+    modes: Object.keys(MODES),
+  });
+}));
+
+// ---------- API: geocoding ----------
+app.get('/api/search', (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (q.length < 2) return bad(res, 'q must be at least 2 characters');
+  if (!search.ready) return res.status(503).json({ error: 'Search index not loaded yet' });
+  const focus = lonLat(req.query.lon, req.query.lat);
+  const limit = num(req.query.limit, 1, 50) || 10;
+  res.json({ query: q, results: search.search(q.slice(0, 200), { limit, focus }) });
+});
+
+app.get('/api/reverse', (req, res) => {
+  const p = lonLat(req.query.lon, req.query.lat);
+  if (!p) return bad(res, 'lon and lat required');
+  if (!search.ready) return res.status(503).json({ error: 'Search index not loaded yet' });
+  const r = search.reverse(p[0], p[1]);
+  r ? res.json(r) : res.status(404).json({ error: 'Nothing found near this point' });
+});
+
+app.get('/api/categories', (req, res) => res.json(Object.entries(QUICK_CATEGORIES).map(([id, c]) => ({ id, label: c.label }))));
+
+app.get('/api/nearby', (req, res) => {
+  const p = lonLat(req.query.lon, req.query.lat);
+  if (!p) return bad(res, 'lon and lat required');
+  const category = String(req.query.category || '');
+  if (!/^[a-z_]{2,40}$/.test(category)) return bad(res, 'category required (see /api/categories)');
+  if (!search.ready) return res.status(503).json({ error: 'Search index not loaded yet' });
+  const radius = num(req.query.radius, 100, 50000) || 3000;
+  res.json({ category, radius_m: radius, results: search.nearby(p[0], p[1], category, { radius, limit: num(req.query.limit, 1, 100) || 25 }) });
+});
+
+app.get('/api/place/:id', (req, res) => {
+  const r = search.ready && search.get(Number(req.params.id));
+  r ? res.json(r) : res.sendStatus(404);
+});
+
+// ---------- API: routing ----------
+const routeHandler = wrap(async (req, res) => {
+  const src = req.method === 'POST' ? req.body : req.query;
+  const points = parsePoints(src.points);
+  if (!points || points.length < 2 || points.length > 25) return bad(res, 'points: 2-25 points as "lon,lat;lon,lat"');
+  const mode = MODES[src.mode] ? src.mode : 'car';
+  const bool = (v) => v === true || v === '1' || v === 'true';
+  res.json(await router.route(points, {
+    mode,
+    alternates: num(src.alternates, 0, 3) ?? 2,
+    language: /^[a-z]{2}(-[A-Z]{2})?$/.test(src.language || '') ? src.language : 'en-US',
+    avoidTolls: bool(src.avoid_tolls), avoidFerries: bool(src.avoid_ferries), avoidHighways: bool(src.avoid_highways),
+  }));
+});
+app.get('/api/route', routeHandler);
+app.post('/api/route', routeHandler);
+
+app.get('/api/isochrone', wrap(async (req, res) => {
+  const p = lonLat(req.query.lon, req.query.lat);
+  if (!p) return bad(res, 'lon and lat required');
+  const minutes = String(req.query.minutes || '10,20,30').split(',').map((m) => num(m, 1, 120)).filter(Boolean);
+  if (!minutes.length) return bad(res, 'minutes: 1-120, comma separated');
+  res.json(await router.isochrone(p, { mode: MODES[req.query.mode] ? req.query.mode : 'car', minutes }));
+}));
+
+app.post('/api/matrix', wrap(async (req, res) => {
+  const sources = parsePoints(req.body?.sources);
+  const targets = parsePoints(req.body?.targets);
+  if (!sources || !targets || sources.length * targets.length > 2500) return bad(res, 'sources and targets: [[lon,lat],...], max 2500 pairs');
+  res.json(await router.matrix(sources, targets, { mode: MODES[req.body.mode] ? req.body.mode : 'car' }));
+}));
+
+app.post('/api/optimize', wrap(async (req, res) => {
+  const points = parsePoints(req.body?.points);
+  if (!points || points.length < 3 || points.length > 50) return bad(res, 'points: 3-50 stops as [[lon,lat],...]');
+  res.json(await router.optimize(points, { mode: MODES[req.body.mode] ? req.body.mode : 'car' }));
+}));
+
+app.post('/api/snap', wrap(async (req, res) => {
+  const points = parsePoints(req.body?.points);
+  if (!points || points.length < 2 || points.length > 5000) return bad(res, 'points: 2-5000 GPS points as [[lon,lat],...]');
+  res.json(await router.snap(points, { mode: MODES[req.body.mode] ? req.body.mode : 'car' }));
+}));
+
+// ---------- web app ----------
+app.get('/healthz', (req, res) => res.json({ ok: true, tiles: tiles.ready, search: search.ready }));
+app.get('/config.json', (req, res) => res.json({
+  brand: config.brand, center: config.defaultCenter, zoom: config.defaultZoom, bounds: config.bounds,
+  routing: router.enabled, categories: Object.entries(QUICK_CATEGORIES).map(([id, c]) => ({ id, label: c.label })), modes: Object.keys(MODES),
+}));
+app.use('/vendor/maplibre', express.static(path.join(path.dirname(fileURLToPath(import.meta.resolve('maplibre-gl/package.json'))), 'dist'), { maxAge: '7d' }));
+app.use(express.static(config.publicDir, { extensions: ['html'], setHeaders: (res) => res.set('cache-control', 'no-cache') }));
+
+app.use((err, req, res, _next) => {
+  const status = err.status || 500;
+  if (status >= 500) console.error(err);
+  res.status(status).json({ error: err.message || 'Server error' });
+});
+
+// ---------- start ----------
+async function loadData() {
+  const t = await tiles.open().catch((e) => (console.error('Tiles:', e.message), false));
+  const s = (() => { try { return search.open(); } catch (e) { console.error('Search:', e.message); return false; } })();
+  console.log(`Data in ${config.dataDir}: tiles ${t ? 'ready' : 'MISSING'}, search ${s ? `ready (${search.meta.places} places)` : 'MISSING'}`);
+}
+
+app.listen(config.port, () => console.log(`${config.brand} listening on :${config.port}${router.enabled ? ` · routing ${config.valhallaUrl}` : ' · routing off'}`));
+await ensureData(config).catch((e) => console.error('Data download failed:', e.message));
+await loadData();
+process.on('SIGHUP', loadData); // reload after replacing data files

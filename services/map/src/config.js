@@ -1,0 +1,28 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const env = process.env;
+
+const list = (v) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);
+
+export const config = {
+  port: Number(env.PORT || 8080),
+  // Folder holding ph.pmtiles, search.db, fonts/ and meta.json
+  dataDir: path.resolve(env.DATA_DIR || path.join(here, '..', '..', '..', 'data', 'dist')),
+  publicDir: path.join(here, '..', 'public'),
+  // Where fetch-data.js downloads the weekly data build from (GitHub release assets)
+  dataBaseUrl: env.DATA_BASE_URL || '',
+  // Valhalla routing service, e.g. http://routing.railway.internal:8002 (optional)
+  valhallaUrl: (env.VALHALLA_URL || '').replace(/\/$/, ''),
+  // Comma-separated API keys. Empty = API open (tiles/styles are always public).
+  apiKeys: new Set(list(env.MAP_API_KEYS)),
+  // Origins allowed to call the API without a key (your own web apps)
+  trustedOrigins: list(env.TRUSTED_ORIGINS),
+  rateLimitPerMinute: Number(env.RATE_LIMIT_PER_MINUTE || 300),
+  brand: env.MAP_BRAND || 'WAVHub Map',
+  // Default view: whole Philippines
+  defaultCenter: [122.0, 12.3],
+  defaultZoom: 5.4,
+  bounds: [114.0, 4.2, 127.2, 21.4],
+};
