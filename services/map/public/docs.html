@@ -36,12 +36,12 @@
   <h3>MapLibre GL JS (web), MapLibre Native (Android / iOS), Flutter, React Native</h3>
   <pre><code>new maplibregl.Map({
   container: 'map',
-  style: '<span class="b"></span>/styles/light.json',   // light | dark | streets
+  style: '<span class="b"></span>/styles/light.json',   // light | dark | streets | satellite
   center: [121.0244, 14.5547], zoom: 13
 });</code></pre>
   <div class="wrap"><table>
     <tr><th>URL</th><th>What</th></tr>
-    <tr><td><code>/styles/{light|dark|streets}.json?lang=en&amp;3d=1</code></td><td>Map style. <code>lang</code>: <code>en</code>, <code>tl</code>, <code>local</code>. <code>3d=1</code> turns on 3D buildings.</td></tr>
+    <tr><td><code>/styles/{light|dark|streets|satellite}.json?lang=en&amp;3d=1</code></td><td>Map style. <code>lang</code>: <code>en</code>, <code>tl</code>, <code>local</code>. <code>3d=1</code> turns on 3D buildings.</td></tr>
     <tr><td><code>/tiles.json</code></td><td>TileJSON for the vector tiles (OpenMapTiles schema, zoom 0–14, overzoom beyond).</td></tr>
     <tr><td><code>/tiles/{z}/{x}/{y}.pbf</code></td><td>Vector tiles (works with Leaflet + maplibre-gl-leaflet, OpenLayers, QGIS).</td></tr>
     <tr><td><code>/data/ph.pmtiles</code></td><td>Whole Philippines as one PMTiles file (range requests) for offline / mobile use.</td></tr>

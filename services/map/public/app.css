@@ -102,7 +102,7 @@ input, select { font: inherit; color: var(--fg); }
 .popover { position: absolute; top: 58px; right: 56px; width: 240px; padding: 10px; background: var(--bg);
   border-radius: 12px; box-shadow: var(--shadow); z-index: 6; display: grid; gap: 8px; }
 .pop-title { font-weight: 700; }
-.theme-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.theme-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
 .theme { border: 2px solid var(--line); border-radius: 10px; padding: 0; overflow: hidden; background: var(--bg); font-size: 12px; }
 .theme i { display: block; height: 42px; }
 .theme.on { border-color: var(--accent); }

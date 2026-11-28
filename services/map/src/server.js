@@ -116,7 +116,7 @@ app.get('/styles/:theme.json', (req, res) => {
   if (!theme) return res.status(404).json({ error: `Unknown style. Use one of: ${THEME_NAMES.join(', ')}` });
   const lang = /^[a-z]{2,3}$|^local$/.test(req.query.lang || '') ? req.query.lang : 'en';
   res.set('cache-control', 'public, max-age=3600');
-  res.json(buildStyle({ theme, lang, baseUrl: baseUrl(req), brand: config.brand, buildings3d: req.query['3d'] === '1' }));
+  res.json(buildStyle({ theme, lang, baseUrl: baseUrl(req), brand: config.brand, buildings3d: req.query['3d'] === '1', satellite: config.satellite }));
 });
 
 app.get('/fonts/:stack/:range.pbf', (req, res) => {

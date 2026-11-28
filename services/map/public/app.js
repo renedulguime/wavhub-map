@@ -75,7 +75,7 @@ let userPos = null;
 geolocate.on('geolocate', (e) => { userPos = [e.coords.longitude, e.coords.latitude]; });
 
 const applyThemeUi = () => {
-  document.documentElement.dataset.theme = state.theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = state.theme === 'dark' || state.theme === 'satellite' ? 'dark' : 'light';
 };
 applyThemeUi();
 
@@ -486,7 +486,7 @@ $('#measure-done').onclick = stopMeasure;
 $('#measure-clear').onclick = startMeasure;
 
 // ---------------- layers popover ----------------
-const THEME_SWATCH = { light: 'linear-gradient(135deg,#f6f4ef 50%,#a9d3f0 50%)', dark: 'linear-gradient(135deg,#14171c 50%,#0f2a40 50%)', streets: 'linear-gradient(135deg,#f2efe9 50%,#fcd277 50%)' };
+const THEME_SWATCH = { light: 'linear-gradient(135deg,#f6f4ef 50%,#a9d3f0 50%)', dark: 'linear-gradient(135deg,#14171c 50%,#0f2a40 50%)', streets: 'linear-gradient(135deg,#f2efe9 50%,#fcd277 50%)', satellite: 'linear-gradient(135deg,#2f4a2a 50%,#1d3b55 50%)' };
 function renderThemes() {
   $('#theme-list').replaceChildren(...Object.keys(THEME_SWATCH).map((t) => {
     const b = el('button', { className: `theme${t === state.theme ? ' on' : ''}` }, el('i', { style: `background:${THEME_SWATCH[t]}` }), t[0].toUpperCase() + t.slice(1));

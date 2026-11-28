@@ -5,7 +5,7 @@ servers — no Google Maps, no Mapbox, no per-request fees.
 
 | Feature | How |
 | --- | --- |
-| Map (pan/zoom, light / dark / streets styles, 3D buildings, English / Filipino / local labels) | Own vector tiles (`ph.pmtiles`, OpenMapTiles schema) + own styles + own fonts |
+| Map (pan/zoom, light / dark / streets / satellite styles, 3D buildings, English / Filipino / local labels) | Own vector tiles (`ph.pmtiles`, OpenMapTiles schema) + own styles + own fonts |
 | Search-as-you-type: places, streets, barangays, cities, POIs — understands *botika, palengke, simbahan…* | Own geocoder (SQLite FTS5 index of ~860k places) |
 | "What's here?" — coordinates → house no., street, barangay, city, province, ZIP | Own reverse geocoder (R-tree) |
 | Nearby: hospital, botika, gas, ATM, food, grocery, police, school, hotel, church, terminal, parking, EV | Same index |
@@ -64,6 +64,7 @@ baked into the Docker image, so no Railway volume is needed.
 | `TRUSTED_ORIGINS` | Comma-separated origins of your own web apps that may call the API without a key |
 | `RATE_LIMIT_PER_MINUTE` | Per-IP API limit (default 300) |
 | `PUBLIC_URL` | Force the public base URL used inside style JSON (normally auto-detected) |
+| `SATELLITE_TILE_URL`, `SATELLITE_ATTRIBUTION`, `SATELLITE_MAXZOOM` | Imagery provider for the Satellite style (`{z}/{x}/{y}` raster tile URL). Default: Esri World Imagery |
 | `MAP_BRAND` | Name shown in the UI (default `WAVHub Map`) |
 
 ## Run locally (Windows / macOS / Linux)

@@ -21,6 +21,10 @@ export const config = {
   trustedOrigins: list(env.TRUSTED_ORIGINS),
   rateLimitPerMinute: Number(env.RATE_LIMIT_PER_MINUTE || 300),
   brand: env.MAP_BRAND || 'WAVHub Map',
+  // Imagery under the Satellite style. Default: Esri World Imagery. Set all three to switch provider.
+  satellite: env.SATELLITE_TILE_URL
+    ? { url: env.SATELLITE_TILE_URL, maxzoom: Number(env.SATELLITE_MAXZOOM || 18), attribution: env.SATELLITE_ATTRIBUTION || 'Imagery provider' }
+    : undefined,
   // Default view: whole Philippines
   defaultCenter: [122.0, 12.3],
   defaultZoom: 5.4,

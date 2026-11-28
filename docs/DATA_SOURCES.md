@@ -17,6 +17,15 @@ merging them adds nothing: the Geofabrik country extract already *is* the comple
 Philippines. What makes the map "smart" is how much of that data we use — and we use all of it:
 tiles, addresses, POIs and the road graph all come from the same weekly snapshot.
 
+## Satellite imagery (the one part that is not self-hosted)
+
+The **Satellite** style draws WAVHub's own roads, labels and POIs over **Esri World Imagery**, loaded
+by the browser straight from Esri (`server.arcgisonline.com`). No free high-resolution imagery may be
+copied and self-hosted, so this layer depends on Esri's service and terms of use: keep the
+"Imagery © Esri, Maxar, Earthstar Geographics" attribution, and for commercial or high-volume use
+create an ArcGIS Location Platform account and switch to its keyed basemap URL via
+`SATELLITE_TILE_URL`. A fully open but low-resolution (10 m) alternative is Sentinel-2 cloudless.
+
 ## Software (all open source, self-hosted)
 
 | Part | Project | Licence |
@@ -40,8 +49,7 @@ These are different databases with their own licences and need a proper conflati
 - **NAMRIA / PhilGIS / HDX administrative boundaries** → official barangay polygons where OSM is incomplete.
 - **Terrain (Copernicus DEM / SRTM)** → hillshade, contours and elevation-aware bike/walk routing.
 - **GTFS feeds** (LRT/MRT, EDSA Carousel, P2P where published) → public-transport routing in Valhalla.
-- **Satellite imagery** — no free, redistributable high-resolution source exists for self-hosting;
-  Sentinel-2 cloudless (10 m) is the realistic open option.
+
 
 ## Attribution rule
 

@@ -32,6 +32,16 @@ THEMES.streets = {
   bg: '#f2efe9', minor: '#ffffff', minorCase: '#bfb8ad', building: '#d9d0c4',
   primary: '#fcd277', secondary: '#fbeaa0', motorway: '#ef8a4d', trunk: '#f4ad62',
 };
+// Drawn over satellite imagery: light roads, white labels with a dark outline
+THEMES.satellite = {
+  ...THEMES.dark,
+  bg: '#0b1620', waterLine: '#7fbce6', waterText: '#bfe0f7',
+  motorway: '#f7c66b', motorwayCase: '#3a2a10', trunk: '#f7d98a', trunkCase: '#3a2a10',
+  primary: '#f5e6a3', primaryCase: '#2a2a2a', secondary: '#ffffff', secondaryCase: '#2a2a2a',
+  minor: '#ffffff', minorCase: '#1f1f1f', path: '#ffffff', rail: '#e6e6e6', ferry: '#9fd0f5',
+  boundary: '#f2d9ff', boundaryCountry: '#ffffff',
+  text: '#ffffff', textHalo: 'rgba(0,0,0,0.85)', roadText: '#ffffff', placeText: '#ffffff',
+};
 
 // POI dot colour by OpenMapTiles poi class
 const POI_COLORS = [
@@ -62,7 +72,7 @@ function nameExpr(lang) {
 
 const zoomWidth = (stops) => ['interpolate', ['exponential', 1.5], ['zoom'], ...stops.flat()];
 
-export function buildStyle({ theme = 'light', lang = 'en', baseUrl, brand = 'WAVHub Map', buildings3d = false }) {
+export function buildStyle({ theme = 'light', lang = 'en', baseUrl, brand = 'WAVHub Map', buildings3d = false, satellite = DEFAULT_SATELLITE }) {
   const c = THEMES[theme] || THEMES.light;
   const name = nameExpr(lang);
   const src = 'wavhub';
@@ -300,16 +310,54 @@ export function buildStyle({ theme = 'light', lang = 'en', baseUrl, brand = 'WAV
     placeLayer('place-country', ['country'], [[2, 11], [6, 16]], 0, 7, true),
   ];
 
+  const sources = {
+    [src]: { type: 'vector', url: `${baseUrl}/tiles.json`, attribution: '© WAVHub · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' },
+  };
+
+  // Satellite = hybrid: imagery underneath, WAVHub's own roads, boundaries, labels and POIs on top.
+  let finalLayers = layers;
+  if (theme === 'satellite') {
+    sources.imagery = {
+      type: 'raster',
+      tiles: [satellite.url],
+      tileSize: 256,
+      maxzoom: satellite.maxzoom,
+      attribution: satellite.attribution,
+    };
+    finalLayers = [
+      { id: 'background', type: 'background', paint: { 'background-color': c.bg } },
+      { id: 'imagery', type: 'raster', source: 'imagery', paint: { 'raster-fade-duration': 150 } },
+      ...layers
+        // the photo already shows land, water and buildings: keep only lines, dots and text
+        .filter((l) => ['line', 'symbol', 'circle'].includes(l.type) && !['waterway', 'aeroway-runway', 'rail-hatch'].includes(l.id))
+        .map((l) => {
+          if (l.type !== 'line' || !l.id.startsWith('road-')) return l;
+          const casing = l.id.endsWith('-casing');
+          // roads stay see-through so the imagery shows; small streets only appear when zoomed in
+          const minor = /-(minor|service)(-casing)?$/.test(l.id) || l.id === 'road-path';
+          return {
+            ...l,
+            minzoom: minor ? Math.max(l.minzoom || 0, 14) : l.minzoom,
+            paint: { ...l.paint, 'line-opacity': casing ? 0.35 : minor ? 0.45 : 0.75 },
+          };
+        }),
+    ];
+  }
+
   return {
     version: 8,
     name: `${brand} – ${theme}`,
     metadata: { 'wavhub:theme': theme, 'wavhub:lang': lang },
-    sources: {
-      [src]: { type: 'vector', url: `${baseUrl}/tiles.json`, attribution: '© WAVHub · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' },
-    },
+    sources,
     glyphs: `${baseUrl}/fonts/{fontstack}/{range}.pbf`,
-    layers,
+    layers: finalLayers,
   };
 }
+
+export const DEFAULT_SATELLITE = {
+  url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  maxzoom: 18,
+  attribution: 'Imagery © <a href="https://www.esri.com/">Esri</a>, Maxar, Earthstar Geographics',
+};
 
 export const THEME_NAMES = Object.keys(THEMES);
