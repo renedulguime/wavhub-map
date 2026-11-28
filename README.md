@@ -39,7 +39,8 @@ baked into the Docker image, so no Railway volume is needed.
 2. **Build the data once:** GitHub → *Actions* → *Build Philippines map data* → *Run workflow*
    (about 30–60 minutes). It publishes the `data-latest` release and re-runs every Sunday.
 3. **Railway → New Project → Deploy from GitHub repo**, pick this repo, then in the service settings:
-   - *Root Directory*: `services/map`
+   - *Root Directory*: `services/map` (Railway then builds `services/map/Dockerfile`)
+   - *Healthcheck Path*: `/healthz`
    - *Variables*: `DATA_BASE_URL = https://github.com/<owner>/<repo>/releases/download/data-latest`
    - *Networking*: Generate Domain (port `8080`)
 4. Open the domain. `/api/status` shows the data dates; `/docs` documents the API.
