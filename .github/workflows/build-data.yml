@@ -53,6 +53,8 @@ jobs:
         run: node scripts/build-fonts.mjs
 
       - name: Routing graph (Valhalla)
+        id: routing
+        continue-on-error: true # a routing failure must not block the map + search refresh
         run: bash scripts/build-routing.sh
 
       - name: Publish data release
@@ -64,16 +66,22 @@ jobs:
           STAMP=$(date -u +%Y-%m-%d)
           NOTES="Built $STAMP from OpenStreetMap Philippines (Geofabrik extract). © OpenStreetMap contributors, ODbL."
           gh release view data-latest >/dev/null 2>&1 || gh release create data-latest --title "Map data (latest)" --notes "$NOTES"
-          gh release upload data-latest ph.pmtiles search.db fonts.tar.gz valhalla_tiles.tar --clobber
+          gh release upload data-latest ph.pmtiles search.db fonts.tar.gz --clobber
+          if [ -f valhalla_tiles.tar ]; then gh release upload data-latest valhalla_tiles.tar --clobber; fi
           gh release edit data-latest --notes "$NOTES"
 
       - name: Trigger Railway redeploy
         run: |
           STAMP=$(date -u +%Y-%m-%dT%H:%MZ)
           echo "$STAMP" > services/map/data-version.txt
-          echo "$STAMP" > services/routing/data-version.txt
+          if [ -f data/dist/valhalla_tiles.tar ]; then echo "$STAMP" > services/routing/data-version.txt; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add services/map/data-version.txt services/routing/data-version.txt
           git commit -m "Map data refresh $STAMP"
+          git pull --rebase
           git push
+
+      - name: Report routing failure
+        if: steps.routing.outcome == 'failure'
+        run: echo "::error::Routing graph build failed - tiles and search were still published." && exit 1
