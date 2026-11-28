@@ -238,6 +238,8 @@ map.on('click', 'nearby-pt', (e) => {
 });
 map.on('mouseenter', 'nearby-pt', () => { map.getCanvas().style.cursor = 'pointer'; });
 map.on('mouseleave', 'nearby-pt', () => { map.getCanvas().style.cursor = ''; });
+map.on('mouseenter', 'poi-label', () => { if (!state.measuring) map.getCanvas().style.cursor = 'pointer'; });
+map.on('mouseleave', 'poi-label', () => { if (!state.measuring) map.getCanvas().style.cursor = ''; });
 
 // ---------------- directions ----------------
 const MODE_LABELS = { car: '🚗 Car', motorcycle: '🏍️ Motor', tricycle: '🛺 Tricycle', bike: '🚲 Bike', walk: '🚶 Walk', truck: '🚚 Truck', bus: '🚌 Bus' };

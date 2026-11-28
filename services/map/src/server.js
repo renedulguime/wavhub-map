@@ -49,7 +49,7 @@ app.use(compression({ filter: (req, res) => !req.path.startsWith('/tiles/') && c
 app.use(express.json({ limit: '1mb' }));
 
 // Public map assets (tiles, styles, fonts) are open to every origin.
-app.use(['/tiles', '/tiles.json', '/styles', '/fonts', '/data'], (req, res, next) => {
+app.use(['/tiles', '/tiles.json', '/styles', '/fonts', '/sprite', '/data'], (req, res, next) => {
   res.set('access-control-allow-origin', '*');
   next();
 });
@@ -115,7 +115,7 @@ app.get('/styles/:theme.json', (req, res) => {
   const theme = THEME_NAMES.includes(req.params.theme) ? req.params.theme : null;
   if (!theme) return res.status(404).json({ error: `Unknown style. Use one of: ${THEME_NAMES.join(', ')}` });
   const lang = /^[a-z]{2,3}$|^local$/.test(req.query.lang || '') ? req.query.lang : 'en';
-  res.set('cache-control', 'public, max-age=3600');
+  res.set('cache-control', 'public, max-age=300'); // short: style updates should reach users quickly
   res.json(buildStyle({ theme, lang, baseUrl: baseUrl(req), brand: config.brand, buildings3d: req.query['3d'] === '1', satellite: config.satellite }));
 });
 
