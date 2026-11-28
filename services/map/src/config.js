@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const env = process.env;
 
+const ESRI_ATTRIBUTION = 'Powered by <a href="https://www.esri.com/">Esri</a> | Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community';
+
 const list = (v) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);
 
 export const config = {
@@ -23,7 +25,7 @@ export const config = {
   brand: env.MAP_BRAND || 'WAVHub Map',
   // Imagery under the Satellite style. Default: Esri World Imagery. Set all three to switch provider.
   satellite: env.SATELLITE_TILE_URL
-    ? { url: env.SATELLITE_TILE_URL, maxzoom: Number(env.SATELLITE_MAXZOOM || 18), attribution: env.SATELLITE_ATTRIBUTION || 'Imagery provider' }
+    ? { url: env.SATELLITE_TILE_URL, maxzoom: Number(env.SATELLITE_MAXZOOM || 18), attribution: env.SATELLITE_ATTRIBUTION || (/arcgis/i.test(env.SATELLITE_TILE_URL) ? ESRI_ATTRIBUTION : 'Imagery provider') }
     : undefined,
   // Default view: whole Philippines
   defaultCenter: [122.0, 12.3],
