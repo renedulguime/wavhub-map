@@ -1,6 +1,7 @@
 // WAVHub Map server: vector tiles, styles, fonts, geocoding API, routing API and the web map.
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import compression from 'compression';
@@ -95,8 +96,14 @@ app.get('/tiles/:z/:x/:y.pbf', wrap(async (req, res) => {
   res.set('cache-control', 'public, max-age=86400');
   if (!tile) return res.sendStatus(204);
   res.set('content-type', 'application/x-protobuf');
-  if (tile.gzip) res.set('content-encoding', 'gzip');
-  res.send(tile.data);
+  res.set('vary', 'accept-encoding');
+  if (!tile.gzip) return res.send(tile.data);
+  // tiles are stored gzipped: send them as-is; only unzip for the rare client that cannot take gzip
+  if (/\bgzip\b/.test(req.get('accept-encoding') || '')) {
+    res.set('content-encoding', 'gzip');
+    return res.send(tile.data);
+  }
+  res.send(zlib.gunzipSync(tile.data));
 }));
 
 // Raw PMTiles archive (supports HTTP range requests) for offline/mobile clients

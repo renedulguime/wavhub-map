@@ -1,6 +1,6 @@
 // Serves vector tiles straight out of a single PMTiles archive on disk.
 import fs from 'node:fs';
-import { PMTiles, Compression } from 'pmtiles';
+import { PMTiles, Compression, findTile, zxyToTileId } from 'pmtiles';
 
 class FileSource {
   constructor(file) {
@@ -54,12 +54,26 @@ export class TileStore {
   async get(z, x, y) {
     if (!this.archive) return null;
     if (z < this.header.minZoom || z > this.header.maxZoom) return null;
-    const tile = await this.archive.getZxy(z, x, y);
-    if (!tile?.data) return null;
-    const data = Buffer.from(tile.data);
-    // pmtiles may hand back still-compressed bytes; detect gzip magic to set headers right
-    const gzip = data.length > 2 && data[0] === 0x1f && data[1] === 0x8b;
-    return { data, gzip };
+    // Walk the PMTiles directories ourselves and return the tile bytes exactly as stored (gzip).
+    // PMTiles.getZxy() would gunzip every tile, making responses ~50% bigger on the wire.
+    const h = this.header;
+    const tileId = zxyToTileId(z, x, y);
+    let offset = h.rootDirectoryOffset;
+    let length = h.rootDirectoryLength;
+    for (let depth = 0; depth <= 3; depth++) {
+      const directory = await this.archive.cache.getDirectory(this.source, offset, length, h);
+      const entry = findTile(directory, tileId);
+      if (!entry) return null;
+      if (entry.runLength > 0) {
+        const res = await this.source.getBytes(h.tileDataOffset + entry.offset, entry.length);
+        const data = Buffer.from(res.data);
+        const gzip = data.length > 2 && data[0] === 0x1f && data[1] === 0x8b;
+        return { data, gzip };
+      }
+      offset = h.leafDirectoryOffset + entry.offset;
+      length = entry.length;
+    }
+    return null;
   }
 
   tilejson(baseUrl) {
