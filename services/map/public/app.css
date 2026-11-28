@@ -137,3 +137,11 @@ body.embed .panel, body.embed .tools { display: none; }
   .maplibregl-ctrl-top-right { top: 140px; }
   .measure { bottom: auto; top: 12px; }
 }
+
+/* traffic legend */
+.traffic-legend { position: absolute; right: 12px; bottom: 34px; z-index: 4; display: flex; align-items: center; gap: 3px;
+  background: var(--bg); color: var(--fg-2); box-shadow: var(--shadow); border-radius: 999px; padding: 5px 10px; font-size: 12px; }
+.traffic-legend i { display: block; width: 18px; height: 6px; border-radius: 3px; }
+.traffic-legend span { margin: 0 3px; }
+body.embed .traffic-legend { bottom: 30px; }
+@media (max-width: 640px) { .traffic-legend { right: auto; left: 10px; bottom: auto; top: 10px; } }

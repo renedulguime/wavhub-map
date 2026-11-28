@@ -65,6 +65,7 @@ baked into the Docker image, so no Railway volume is needed.
 | `RATE_LIMIT_PER_MINUTE` | Per-IP API limit (default 300) |
 | `PUBLIC_URL` | Force the public base URL used inside style JSON (normally auto-detected) |
 | `SATELLITE_TILE_URL`, `SATELLITE_ATTRIBUTION`, `SATELLITE_MAXZOOM` | Imagery provider for the Satellite style (`{z}/{x}/{y}` raster tile URL). Default: Esri World Imagery |
+| `TRAFFIC_TILE_URL`, `TRAFFIC_ATTRIBUTION`, `TRAFFIC_MAXZOOM`, `TRAFFIC_TILE_SIZE`, `TRAFFIC_REFRESH_SECONDS` | Live traffic overlay: a transparent `{z}/{x}/{y}` raster tile URL from a traffic provider (with its key). When set, a **Traffic** toggle and legend appear in the map. Empty = no traffic |
 | `MAP_BRAND` | Name shown in the UI (default `WAVHub Map`) |
 
 ## Run locally (Windows / macOS / Linux)

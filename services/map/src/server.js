@@ -228,7 +228,7 @@ app.post('/api/snap', wrap(async (req, res) => {
 app.get('/healthz', (req, res) => res.json({ ok: true, tiles: tiles.ready, search: search.ready }));
 app.get('/config.json', (req, res) => res.json({
   brand: config.brand, center: config.defaultCenter, zoom: config.defaultZoom, bounds: config.bounds,
-  routing: router.enabled, categories: Object.entries(QUICK_CATEGORIES).map(([id, c]) => ({ id, label: c.label })), modes: Object.keys(MODES),
+  routing: router.enabled, traffic: config.traffic, categories: Object.entries(QUICK_CATEGORIES).map(([id, c]) => ({ id, label: c.label })), modes: Object.keys(MODES),
 }));
 app.use('/vendor/maplibre', express.static(path.join(path.dirname(fileURLToPath(import.meta.resolve('maplibre-gl/package.json'))), 'dist'), { maxAge: '7d' }));
 app.use(express.static(config.publicDir, { extensions: ['html'], setHeaders: (res) => res.set('cache-control', 'no-cache') }));

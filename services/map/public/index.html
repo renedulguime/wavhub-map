@@ -74,6 +74,7 @@
   <div id="layers" class="popover hidden" role="dialog" aria-label="Map style">
     <div class="pop-title">Map style</div>
     <div id="theme-list" class="theme-list"></div>
+    <label class="opt hidden" id="opt-traffic-row"><input type="checkbox" id="opt-traffic" /> Traffic</label>
     <label class="opt"><input type="checkbox" id="opt-3d" /> 3D buildings</label>
     <label class="opt">Labels
       <select id="opt-lang">
@@ -90,6 +91,9 @@
     <button id="measure-done" class="link-btn">Done</button>
   </div>
 
+  <div id="traffic-legend" class="traffic-legend hidden" aria-label="Traffic legend">
+    <span>Fast</span><i style="background:#30b455"></i><i style="background:#f5a623"></i><i style="background:#e5484d"></i><i style="background:#8f1d21"></i><span>Slow</span>
+  </div>
   <div id="ctx" class="ctx hidden" role="menu"></div>
   <div id="toast" class="toast hidden" role="status"></div>
 

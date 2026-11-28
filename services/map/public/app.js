@@ -43,6 +43,7 @@ const state = {
   lang: saved('lang', 'en'),
   buildings3d: saved('3d', '0') === '1',
   mode: saved('mode', 'car'),
+  traffic: !!cfg.traffic && (params.get('traffic') === '1' || saved('traffic', '0') === '1'),
   stops: [null, null], // {lon, lat, label}
   routes: [],
   activeRoute: 0,
@@ -106,6 +107,29 @@ const setOverlay = (id, data) => {
   map.getSource(id)?.setData(data);
 };
 map.on('style.load', addOverlays);
+
+// ---------------- live traffic ----------------
+// A transparent raster overlay from the traffic provider, drawn under the labels and refreshed
+// every couple of minutes. Only offered when the server has a traffic source configured.
+function applyTraffic() {
+  if (map.getLayer('traffic')) map.removeLayer('traffic');
+  if (map.getSource('traffic')) map.removeSource('traffic');
+  $('#traffic-legend').classList.toggle('hidden', !state.traffic);
+  if (!state.traffic || !cfg.traffic) return;
+  map.addSource('traffic', {
+    type: 'raster', tiles: [cfg.traffic.url], tileSize: cfg.traffic.tileSize || 256,
+    maxzoom: cfg.traffic.maxzoom || 18, attribution: cfg.traffic.attribution,
+  });
+  // below the first label layer so street and place names stay readable
+  const firstLabel = map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'wavhub')?.id;
+  map.addLayer({ id: 'traffic', type: 'raster', source: 'traffic', minzoom: 6, paint: { 'raster-opacity': 0.9, 'raster-fade-duration': 0 } }, firstLabel);
+}
+map.on('style.load', applyTraffic);
+if (cfg.traffic) {
+  setInterval(() => {
+    if (state.traffic && !document.hidden && map.isStyleLoaded()) applyTraffic();
+  }, (cfg.traffic.refreshSeconds || 120) * 1000);
+}
 
 function setStyle() {
   save('theme', state.theme); save('lang', state.lang); save('3d', state.buildings3d ? '1' : '0');
@@ -506,6 +530,15 @@ $('#opt-3d').onchange = (e) => {
 };
 $('#opt-lang').value = state.lang;
 $('#opt-lang').onchange = (e) => { state.lang = e.target.value; setStyle(); };
+if (cfg.traffic) {
+  $('#opt-traffic-row').classList.remove('hidden');
+  $('#opt-traffic').checked = state.traffic;
+  $('#opt-traffic').onchange = (e) => {
+    state.traffic = e.target.checked;
+    save('traffic', state.traffic ? '1' : '0');
+    applyTraffic();
+  };
+}
 
 // ---------------- share / copy ----------------
 async function copy(text) {

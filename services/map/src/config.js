@@ -27,6 +27,16 @@ export const config = {
   satellite: env.SATELLITE_TILE_URL
     ? { url: env.SATELLITE_TILE_URL, maxzoom: Number(env.SATELLITE_MAXZOOM || 18), attribution: env.SATELLITE_ATTRIBUTION || (/arcgis/i.test(env.SATELLITE_TILE_URL) ? ESRI_ATTRIBUTION : 'Imagery provider') }
     : undefined,
+  // Live traffic overlay (transparent raster tiles from a traffic provider). Empty = no Traffic toggle.
+  traffic: env.TRAFFIC_TILE_URL
+    ? {
+        url: env.TRAFFIC_TILE_URL,
+        maxzoom: Number(env.TRAFFIC_MAXZOOM || 18),
+        tileSize: Number(env.TRAFFIC_TILE_SIZE || 256),
+        attribution: env.TRAFFIC_ATTRIBUTION || (/tomtom/i.test(env.TRAFFIC_TILE_URL) ? '© TomTom' : /here/i.test(env.TRAFFIC_TILE_URL) ? '© HERE' : 'Traffic data provider'),
+        refreshSeconds: Number(env.TRAFFIC_REFRESH_SECONDS || 120),
+      }
+    : null,
   // Default view: whole Philippines
   defaultCenter: [122.0, 12.3],
   defaultZoom: 5.4,
