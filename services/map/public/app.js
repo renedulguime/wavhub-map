@@ -649,7 +649,7 @@ function showPlace(p) {
       <button class="btn" data-a="iso">Reachable area</button>
       <button class="btn" data-a="copy">Copy coords</button>
       <button class="btn" data-a="share">Share</button>
-      ${p.osm ? `<a class="btn" href="https://www.openstreetmap.org/${{ N: 'node', W: 'way', R: 'relation' }[p.osm[0]]}/${p.osm.slice(1)}" target="_blank" rel="noopener">OSM</a>` : ''}
+      ${p.osm ? `<a class="btn" href="https://www.openstreetmap.org/${{ N: 'node', W: 'way', R: 'relation' }[p.osm[0]] || "node"}/${encodeURIComponent(p.osm.slice(1))}" target="_blank" rel="noopener">OSM</a>` : ''}
     </div>
     <section class="reviews hidden" id="place-reviews"></section>`;
   box.classList.remove('hidden');

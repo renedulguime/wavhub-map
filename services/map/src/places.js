@@ -39,7 +39,9 @@ export function registerPlaces(app, config, ctx) {
 
   const passcode = String(config.staffPasscode || '');
   const configured = passcode.length >= 8;
-  const isStaff = (req) => configured && unsign(cookies(req)[STAFF_COOKIE])?.staff === true;
+  // the cookie carries a fingerprint of the passcode it was unlocked with
+  const passTag = crypto.createHmac('sha256', passcode).update('wavmap-staff').digest('hex').slice(0, 16);
+  const isStaff = (req) => { const c = configured && unsign(cookies(req)[STAFF_COOKIE]); return !!c && c.staff === true && c.p === passTag; };
   const needStaff = (req, res, next) => (isStaff(req) ? next() : fail(res, 401, 'Unlock staff mode with the staff passcode first'));
 
   // what the browser gets; "key" is also the id used for reviews of this place
@@ -59,12 +61,12 @@ export function registerPlaces(app, config, ctx) {
     const want = Buffer.from(passcode);
     if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
       badTries.set(req.ip, { count: (t && Date.now() < t.until ? t.count : 0) + 1, until: Date.now() + 15 * 60e3 });
-      if (badTries.size > 5000) badTries.clear();
+      if (badTries.size > 5000) badTries.delete(badTries.keys().next().value); // forget the oldest, never the active lockouts
       return fail(res, 401, 'Wrong staff passcode');
     }
     badTries.delete(req.ip);
     const secure = req.secure || req.get('x-forwarded-proto') === 'https';
-    res.append('set-cookie', `${STAFF_COOKIE}=${sign({ staff: true, exp: Date.now() + STAFF_DAYS * 86400e3 })}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${STAFF_DAYS * 86400}${secure ? '; Secure' : ''}`);
+    res.append('set-cookie', `${STAFF_COOKIE}=${sign({ staff: true, p: passTag, exp: Date.now() + STAFF_DAYS * 86400e3 })}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${STAFF_DAYS * 86400}${secure ? '; Secure' : ''}`);
     res.json({ staff: true });
   });
   app.get('/auth/staff', (req, res) => {

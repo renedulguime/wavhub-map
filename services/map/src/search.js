@@ -164,8 +164,9 @@ export class SearchIndex {
         if (focus) {
           // second pass restricted to the grid cells around the user, so local streets and
           // branches are candidates even when hundreds of more "important" matches exist elsewhere
+          // (a focus far outside the Philippines has no grid cells: keep the country-wide matches)
           const near = `(${match}) AND cell:(${cellsAround(focus[0], focus[1]).join(' OR ')})`;
-          for (const r of this.q.top.all(near, 200)) rows.set(r.id, r);
+          try { for (const r of this.q.top.all(near, 200)) rows.set(r.id, r); } catch { /* no such cells */ }
         }
       } else {
         for (const r of this.q.search.all(match, 300)) rows.set(r.id, r);
@@ -268,8 +269,10 @@ export class SearchIndex {
     const dLon = radius / (111320 * Math.cos(lat * DEG));
     const sql = `SELECT p.* FROM place_geo g JOIN place p ON p.id = g.id
       WHERE g.min_lon >= ? AND g.max_lon <= ? AND g.min_lat >= ? AND g.max_lat <= ?
-        AND p.value IN (${values.map(() => '?').join(',')})`;
-    return this.db.prepare(sql).all(lon - dLon, lon + dLon, lat - dLat, lat + dLat, ...values);
+        AND p.value IN (${values.map(() => '?').join(',')}) LIMIT 20000`;
+    this.nearbyStmt ||= new Map(); // one prepared statement per number of values
+    if (!this.nearbyStmt.has(values.length)) this.nearbyStmt.set(values.length, this.db.prepare(sql));
+    return this.nearbyStmt.get(values.length).all(lon - dLon, lon + dLon, lat - dLat, lat + dLat, ...values);
   }
 
   get(id) {

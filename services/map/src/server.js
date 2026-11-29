@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import compression from 'compression';
@@ -33,6 +34,7 @@ app.set('trust proxy', true);
 const baseUrl = (req) => process.env.PUBLIC_URL?.replace(/\/$/, '') || `${req.protocol}://${req.get('host')}`;
 
 const num = (v, min, max) => {
+  if (v === '' || v === null || v === undefined || typeof v === 'object') return null;
   const n = Number(v);
   return Number.isFinite(n) && n >= min && n <= max ? n : null;
 };
@@ -44,10 +46,18 @@ const lonLat = (lon, lat) => {
 /** "lon,lat;lon,lat" or [[lon,lat],...] -> [[lon,lat],...] */
 const parsePoints = (v) => {
   const arr = Array.isArray(v) ? v : String(v || '').split(';').map((p) => p.split(','));
-  const pts = arr.map((p) => lonLat(p[0], p[1]));
+  const pts = arr.map((p) => (Array.isArray(p) ? lonLat(p[0], p[1]) : null));
   return pts.length && pts.every(Boolean) ? pts : null;
 };
 const bad = (res, msg) => res.status(400).json({ error: msg });
+/** z/x/y from the URL, or null when they are not a real tile address */
+const tileAddress = (req) => {
+  const z = Number(req.params.z), x = Number(req.params.x), y = Number(req.params.y);
+  return [z, x, y].every(Number.isInteger) && z >= 0 && z <= 24 && x >= 0 && y >= 0 && x < 2 ** z && y < 2 ** z ? [z, x, y] : null;
+};
+/** Data still loading (right after a deploy): say so without letting the CDN keep the answer. */
+const notReady = (res, what) => res.status(503).set({ 'cache-control': 'no-store', 'retry-after': '5' }).json({ error: `${what} not loaded yet` });
+const originOf = (u) => { try { return new URL(u).origin; } catch { return null; } };
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 // ---------- middleware ----------
@@ -57,6 +67,15 @@ app.use(compression({
     && (req.path.startsWith('/fonts/') || compression.filter(req, res)),
 }));
 app.use(express.json({ limit: '1mb' }));
+app.use((req, res, next) => {
+  res.set({
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'strict-origin-when-cross-origin',
+    'permissions-policy': 'geolocation=(self), camera=(), microphone=(), payment=()',
+  });
+  if (req.secure) res.set('strict-transport-security', 'max-age=31536000');
+  next();
+});
 
 // Answers from the API and the sign-in endpoints can depend on who is asking (staff-only places, your
 // own review, sessions). Default them to "never store"; public, cacheable routes set their own header.
@@ -85,16 +104,19 @@ function rateLimit(req, res, next) {
 // The built-in web map (same origin) and TRUSTED_ORIGINS don't need a key.
 function apiAuth(req, res, next) {
   const origin = req.get('origin');
-  if (origin && (config.trustedOrigins.includes(origin) || !config.apiKeys.size)) res.set('access-control-allow-origin', origin);
-  else if (!config.apiKeys.size) res.set('access-control-allow-origin', '*');
+  if (!config.apiKeys.size) res.set('access-control-allow-origin', '*'); // open API: the same answer for every site
+  else {
+    res.vary('Origin');
+    if (origin && config.trustedOrigins.includes(origin)) res.set('access-control-allow-origin', origin);
+  }
   res.set('access-control-allow-headers', 'content-type, x-api-key');
   if (req.method === 'OPTIONS') return res.sendStatus(204);
   if (!config.apiKeys.size) return next();
   const key = req.get('x-api-key') || req.query.key;
   if (key && config.apiKeys.has(key)) return next();
-  const self = baseUrl(req);
-  const from = origin || req.get('referer') || '';
-  if (from.startsWith(self) || config.trustedOrigins.some((o) => from.startsWith(o))) return next();
+  // the built-in web map and trusted sites: the page's origin must match exactly (not just start the same)
+  const from = originOf(origin || req.get('referer') || '');
+  if (from && (from === originOf(baseUrl(req)) || config.trustedOrigins.some((o) => originOf(o) === from))) return next();
   return res.status(401).json({ error: 'API key required (?key= or x-api-key header)' });
 }
 app.use('/api', rateLimit, apiAuth);
@@ -115,9 +137,10 @@ app.get('/tiles.json', (req, res) => {
 });
 
 app.get('/tiles/:z/:x/:y.pbf', wrap(async (req, res) => {
-  const z = Number(req.params.z), x = Number(req.params.x), y = Number(req.params.y);
-  if (![z, x, y].every(Number.isInteger)) return res.sendStatus(400);
-  const tile = await tiles.get(z, x, y);
+  const t = tileAddress(req);
+  if (!t) return res.sendStatus(400);
+  if (!tiles.ready) return notReady(res, 'Tiles');
+  const tile = await tiles.get(...t);
   res.set('cache-control', 'public, max-age=86400, stale-while-revalidate=604800');
   if (!tile) return res.sendStatus(204);
   res.set('content-type', 'application/x-protobuf');
@@ -132,7 +155,7 @@ app.get('/tiles/:z/:x/:y.pbf', wrap(async (req, res) => {
 }));
 
 // Raw PMTiles archive (supports HTTP range requests) for offline/mobile clients
-app.use('/data', express.static(config.dataDir, { index: false, dotfiles: 'deny', extensions: false, setHeaders: (res) => res.set('cache-control', 'public, max-age=3600') }));
+app.use('/data', (req, res, next) => (req.path === '/ph.pmtiles' ? next() : res.sendStatus(404)), express.static(config.dataDir, { index: false, dotfiles: 'deny', extensions: false, setHeaders: (res) => res.set('cache-control', 'public, max-age=3600') }));
 
 // ---------- styles & fonts ----------
 app.get('/styles', (req, res) => res.json(THEME_NAMES.map((t) => ({ id: t, url: `${baseUrl(req)}/styles/${t}.json` }))));
@@ -159,6 +182,11 @@ app.get('/fonts/:stack/:range.pbf', (req, res) => {
 });
 
 // ---------- API: status ----------
+let routingStatus = { at: 0, value: null };
+async function routingState() {
+  if (Date.now() - routingStatus.at > 30_000) routingStatus = { at: Date.now(), value: router.status() };
+  return routingStatus.value;
+}
 app.get('/api/status', wrap(async (req, res) => {
   res.json({
     name: config.brand,
@@ -169,7 +197,7 @@ app.get('/api/status', wrap(async (req, res) => {
     reviews: reviews.enabled ? { enabled: true, ...reviews.stats() } : { enabled: false },
     places: places ? { enabled: true, staff_passcode_set: places.configured, ...places.stats() } : { enabled: false },
     search: search.ready ? { ready: true, places: Number(search.meta.places), osm_data: search.meta.osm_timestamp, built: search.meta.built_at } : { ready: false },
-    routing: await router.status(),
+    routing: await routingState(),
     modes: Object.keys(MODES),
   });
 }));
@@ -212,9 +240,10 @@ app.get('/transit.json', (req, res) => {
 });
 
 app.get('/transit/:z/:x/:y.pbf', (req, res) => {
-  const z = Number(req.params.z), x = Number(req.params.x), y = Number(req.params.y);
-  if (![z, x, y].every(Number.isInteger)) return res.sendStatus(400);
-  const data = transit.tile(z, x, y);
+  const t = tileAddress(req);
+  if (!t) return res.sendStatus(400);
+  if (!transit.ready) return notReady(res, 'Transit routes');
+  const data = transit.tile(...t);
   res.set({ 'cache-control': 'public, max-age=86400, stale-while-revalidate=604800', vary: 'accept-encoding' });
   if (!data) return res.sendStatus(204);
   res.set('content-type', 'application/x-protobuf');
@@ -246,7 +275,8 @@ app.get('/api/transit/search', (req, res) => {
 });
 
 // ---------- official areas (PSGC) and their boundaries ----------
-const PSGC_CACHE = 'public, max-age=3600, stale-while-revalidate=86400'; // public reference data, same for everyone
+// public reference data, the same for everyone - unless API keys are on, then answers stay private
+const PSGC_CACHE = config.apiKeys.size ? 'no-store' : 'public, max-age=3600, stale-while-revalidate=86400';
 const LEVELS = new Set(['region', 'province', 'district', 'city', 'municipality', 'submunicipality', 'barangay']);
 app.get('/boundaries.json', (req, res) => {
   if (!areas.ready) return res.status(503).json({ error: 'Administrative areas not loaded' });
@@ -255,9 +285,10 @@ app.get('/boundaries.json', (req, res) => {
 });
 
 app.get('/boundaries/:z/:x/:y.pbf', (req, res) => {
-  const z = Number(req.params.z), x = Number(req.params.x), y = Number(req.params.y);
-  if (![z, x, y].every(Number.isInteger)) return res.sendStatus(400);
-  const data = areas.ready && areas.tile(z, x, y);
+  const t = tileAddress(req);
+  if (!t) return res.sendStatus(400);
+  if (!areas.ready) return notReady(res, 'Administrative areas');
+  const data = areas.tile(...t);
   res.set({ 'cache-control': 'public, max-age=86400, stale-while-revalidate=604800', vary: 'accept-encoding' });
   if (!data) return res.sendStatus(204);
   res.set('content-type', 'application/x-protobuf');
@@ -299,7 +330,7 @@ app.get('/api/place/:id', (req, res) => {
 
 // ---------- API: routing ----------
 const routeHandler = wrap(async (req, res) => {
-  const src = req.method === 'POST' ? req.body : req.query;
+  const src = (req.method === 'POST' ? req.body : req.query) || {};
   const points = parsePoints(src.points);
   if (!points || points.length < 2 || points.length > 25) return bad(res, 'points: 2-25 points as "lon,lat;lon,lat"');
   const mode = MODES[src.mode] ? src.mode : 'car';
@@ -326,19 +357,19 @@ app.post('/api/matrix', wrap(async (req, res) => {
   const sources = parsePoints(req.body?.sources);
   const targets = parsePoints(req.body?.targets);
   if (!sources || !targets || sources.length * targets.length > 2500) return bad(res, 'sources and targets: [[lon,lat],...], max 2500 pairs');
-  res.json(await router.matrix(sources, targets, { mode: MODES[req.body.mode] ? req.body.mode : 'car' }));
+  res.json(await router.matrix(sources, targets, { mode: MODES[req.body?.mode] ? req.body.mode : 'car' }));
 }));
 
 app.post('/api/optimize', wrap(async (req, res) => {
   const points = parsePoints(req.body?.points);
   if (!points || points.length < 3 || points.length > 50) return bad(res, 'points: 3-50 stops as [[lon,lat],...]');
-  res.json(await router.optimize(points, { mode: MODES[req.body.mode] ? req.body.mode : 'car' }));
+  res.json(await router.optimize(points, { mode: MODES[req.body?.mode] ? req.body.mode : 'car' }));
 }));
 
 app.post('/api/snap', wrap(async (req, res) => {
   const points = parsePoints(req.body?.points);
   if (!points || points.length < 2 || points.length > 5000) return bad(res, 'points: 2-5000 GPS points as [[lon,lat],...]');
-  res.json(await router.snap(points, { mode: MODES[req.body.mode] ? req.body.mode : 'car' }));
+  res.json(await router.snap(points, { mode: MODES[req.body?.mode] ? req.body.mode : 'car' }));
 }));
 
 // ---------- web app ----------
@@ -354,24 +385,39 @@ app.get('/config.json', (req, res) => res.json(clientConfig()));
 // The map page with the config written into it, plus a tiny script that starts downloading the map
 // style while the (much larger) map library is still loading.
 const EARLY = "(function(){try{var s=localStorage,q=new URLSearchParams(location.search),t=q.get('style')||s.getItem('wavhub:theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');fetch('/styles/'+t+'.json?lang='+(s.getItem('wavhub:lang')||'en')+(s.getItem('wavhub:3d')==='1'?'&3d=1':''));fetch(location.origin+'/tiles.json')}catch(e){}})();";
+const SHELL_FILES = ['index.html', 'app.js', 'app.css'].map((f) => path.join(config.publicDir, f));
+let shell = { stamp: '', parts: null };
+function pageShell() {
+  const stamp = SHELL_FILES.map((f) => fs.statSync(f).mtimeMs).join('/');
+  if (stamp !== shell.stamp) {
+    const [html, js, css] = SHELL_FILES.map((f) => fs.readFileSync(f));
+    const v = (buf) => crypto.createHash('sha1').update(buf).digest('hex').slice(0, 10);
+    const page = html.toString('utf8').replaceAll('"/app.js"', `"/app.js?v=${v(js)}"`).replaceAll('"/app.css"', `"/app.css?v=${v(css)}"`);
+    const at = page.indexOf('<script src="/app.js');
+    shell = { stamp, parts: [page.slice(0, at), page.slice(at)] };
+  }
+  return shell.parts;
+}
 app.get('/', (req, res) => {
-  const html = fs.readFileSync(path.join(config.publicDir, 'index.html'), 'utf8');
+  const [head, tail] = pageShell();
   const cfg = JSON.stringify(clientConfig()).replace(/</g, '\\u003c');
   res.set({ 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
-  res.send(html.replace('<script src="/app.js" type="module"></script>', `<script>window.__WAVMAP_CONFIG__=${cfg};${EARLY}</script>\n  <script src="/app.js" type="module"></script>`));
+  res.send(`${head}<script>window.__WAVMAP_CONFIG__=${cfg};${EARLY}</script>\n  ${tail}`);
 });
 app.use('/vendor/mapillary', express.static(path.join(path.dirname(fileURLToPath(import.meta.resolve('mapillary-js/package.json'))), 'dist'), { maxAge: '7d' }));
 app.use('/vendor/maplibre', express.static(path.join(path.dirname(fileURLToPath(import.meta.resolve('maplibre-gl/package.json'))), 'dist'), { maxAge: '7d' }));
 app.use(express.static(config.publicDir, {
   extensions: ['html'],
   // code and pages are always revalidated; the icon sheet and app icon change rarely
-  setHeaders: (res, file) => res.set('cache-control', /[\\/]sprite[\\/]|icon\.svg$/.test(file) ? 'public, max-age=86400, stale-while-revalidate=604800' : 'no-cache'),
+  // ...and a file asked for with its version (?v=) never changes at that address
+  setHeaders: (res, file) => res.set('cache-control', /^[0-9a-f]{10}$/.test(res.req.query.v || '') ? 'public, max-age=31536000, immutable'
+    : /[\\/]sprite[\\/]|icon\.svg$/.test(file) ? 'public, max-age=86400, stale-while-revalidate=604800' : 'no-cache'),
 }));
 
 app.use((err, req, res, _next) => {
   const status = err.status || 500;
   if (status >= 500) console.error(err);
-  res.status(status).json({ error: err.message || 'Server error' });
+  res.status(status).json({ error: status >= 500 ? 'Server error' : err.message || 'Request failed' });
 });
 
 // ---------- start ----------

@@ -118,7 +118,7 @@ export class Areas {
     let p = this.shapes.get(id);
     if (!p) {
       p = JSON.parse(zlib.gunzipSync(Buffer.from(this.q.geom.get(id).geom)).toString());
-      if (this.shapes.size > 400) this.shapes.clear();
+      if (this.shapes.size >= 120) this.shapes.delete(this.shapes.keys().next().value); // drop the oldest
       this.shapes.set(id, p);
     }
     return p;
@@ -143,7 +143,7 @@ export class Areas {
     const esc = (s) => s.replace(/[\\%_]/g, '\\$&');
     const clean = text.replace(/[,]+/g, ' ').replace(/\s+/g, ' ').trim();
     let rows = this.q.search.all(`%${esc(clean)}%`, `${esc(clean)}%`, limit, level ?? null, esc(clean));
-    const words = clean.split(' ');
+    const words = clean.split(' ').slice(0, 6);
     for (let i = words.length - 1; i >= 1 && rows.length < limit; i--) {
       const name = esc(words.slice(0, i).join(' ')), parent = esc(words.slice(i).join(' '));
       const more = this.q.searchIn.all(`%${name}%`, `%${parent}%`, limit - rows.length, level ?? null, name);

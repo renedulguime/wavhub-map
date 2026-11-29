@@ -85,6 +85,7 @@ function openDb(dir) {
       UNIQUE (place, user_id)
     );
     CREATE INDEX IF NOT EXISTS review_place ON review(place, status);
+    CREATE INDEX IF NOT EXISTS review_user ON review(user_id, created_at);
     CREATE TABLE IF NOT EXISTS report (
       review_id INTEGER NOT NULL REFERENCES review(id) ON DELETE CASCADE,
       user_id TEXT NOT NULL, reason TEXT, created_at TEXT NOT NULL,
@@ -173,7 +174,7 @@ export function registerReviews(app, config, { devLogin = false } = {}) {
     upsert: db.prepare(`INSERT INTO review (place, place_name, lon, lat, user_id, rating, body, created_at, updated_at)
       VALUES (?,?,?,?,?,?,?,?,?)
       ON CONFLICT(place, user_id) DO UPDATE SET rating = excluded.rating, body = excluded.body,
-        place_name = excluded.place_name, updated_at = excluded.updated_at, status = 'visible'`),
+        place_name = excluded.place_name, updated_at = excluded.updated_at`), // status stays: editing must not undo a moderator's "hide"
     mine: db.prepare('SELECT id FROM review WHERE place = ? AND user_id = ?'),
     byId: db.prepare('SELECT * FROM review WHERE id = ?'),
     del: db.prepare('DELETE FROM review WHERE id = ?'),
@@ -199,7 +200,9 @@ export function registerReviews(app, config, { devLogin = false } = {}) {
   // state-changing requests must come from our own pages (the cookie is SameSite=Lax as well)
   const sameOrigin = (req, res, next) => {
     const origin = req.get('origin');
-    if (origin && new URL(origin).host !== req.get('host')) return res.status(403).json({ error: 'Cross-site request refused' });
+    let host = null;
+    try { host = origin ? new URL(origin).host : null; } catch { /* "null" or malformed */ }
+    if (origin && host !== req.get('host')) return res.status(403).json({ error: 'Cross-site request refused' });
     next();
   };
   const needUser = (req, res, next) => {
