@@ -17,6 +17,7 @@ servers — no Google Maps, no Mapbox, no per-request fees.
 | Coordinate search, saved places, recent searches, "Search this area" | Web app (saved in the browser) |
 | Terrain (hillshade + 3D), place photos and descriptions (Wikipedia / Wikimedia Commons), Street view (Mapillary) | Open elevation tiles, OSM wiki tags, Mapillary API |
 | Jeepney, bus, UV Express, P2P, train and ferry routes: network layer, "which routes pass here?", route details with stops, route search | Own route data (`transit.db`, built by `tools/transit` from OSM route relations) |
+| Reviews and ratings: Google sign-in, one review per person per place, report button, admin moderation page (`/admin`) | Own database (`reviews.db` on a Railway volume) |
 | Developer API + drop-in MapLibre style URLs for web, Android, iOS, Flutter | See `/docs` on the running server |
 
 ## How it fits together
@@ -74,7 +75,18 @@ baked into the Docker image, so no Railway volume is needed.
 | `TRAFFIC_TILE_URL`, `TRAFFIC_ATTRIBUTION`, `TRAFFIC_MAXZOOM`, `TRAFFIC_TILE_SIZE`, `TRAFFIC_REFRESH_SECONDS` | Live traffic overlay: a transparent `{z}/{x}/{y}` raster tile URL from a traffic provider (with its key). When set, a **Traffic** toggle and legend appear in the map. Empty = no traffic |
 | `MAPILLARY_TOKEN` | Mapillary client access token (public by design). When set, **Street view** appears on place cards, in the right-click menu and as a coverage layer |
 | `TERRAIN_TILE_URL`, `TERRAIN_ENCODING`, `TERRAIN_MAXZOOM`, `TERRAIN_ATTRIBUTION` | Elevation tiles for the **Terrain** layer (hillshade + 3D). Default: Terrain Tiles from the AWS Open Data registry. `TERRAIN_TILE_URL=off` removes the toggle |
+| `GOOGLE_CLIENT_ID` | Google OAuth client ID (Web application) for signing in to write reviews. Empty = reviews are read-only |
+| `ADMIN_PASSWORD` | 8+ characters. Enables the moderation page at `/admin` |
+| `USER_DATA_DIR` | Where `reviews.db` lives. In the Docker image this is `/app/userdata`, which **must be a Railway volume** or reviews are lost on every deploy |
+| `SESSION_SECRET` | Optional. Signs the sign-in cookie; generated and stored with the reviews when not set |
 | `MAP_BRAND` | Name shown in the UI (default `WAVHub Map`) |
+
+### Reviews: what is stored
+
+Reviews are WAVHub's own data, not OpenStreetMap's. For each reviewer the server keeps the Google
+account id, display name and profile photo URL — no email address and no password. Back up the
+volume (`reviews.db`) if the reviews matter: it is the one thing the weekly data build cannot recreate.
+`DEV_LOGIN=1` adds a sign-in without Google for local testing; never set it on a public server.
 
 ## Run locally (Windows / macOS / Linux)
 

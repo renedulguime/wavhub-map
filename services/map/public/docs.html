@@ -83,6 +83,12 @@
   <h3><span class="m">GET</span><code>/transit/{z}/{x}/{y}.pbf</code> · <code>/transit.json</code></h3>
   <p>Vector tiles of the route network (layer <code>routes</code>; <code>n</code> = number of routes on the segment, <code>k</code> = jeepney, bus, uv, p2p, rail or ferry).</p>
 
+  <h2>Reviews &amp; ratings</h2>
+  <h3><span class="m">GET</span><code>/api/reviews?place=W696123117</code></h3>
+  <p>Rating summary and reviews for a place. <code>place</code> is the <code>osm</code> id from search results, or <code>lat,lon</code> with five decimals for a point without one.</p>
+  <h3><span class="m">GET</span><code>/api/reviews/summary?places=W1;N2;R3</code></h3>
+  <p>Ratings for up to 40 places at once. Writing reviews is done from the map after signing in with Google.</p>
+
   <h2>Status</h2>
   <h3><span class="m">GET</span><code>/api/status</code></h3>
   <p>Data dates, number of indexed places and whether routing is up.</p>

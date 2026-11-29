@@ -3,6 +3,7 @@ FROM node:24-slim
 WORKDIR /app
 ENV NODE_ENV=production \
     DATA_DIR=/app/data \
+    USER_DATA_DIR=/app/userdata \
     PORT=8080
 
 COPY package.json package-lock.json ./

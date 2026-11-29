@@ -358,6 +358,7 @@ function renderResults(list, target = resultsEl, onPick = showPlace) {
     li.onclick = () => onPick(r, i);
     return li;
   }));
+  decorateRatings(list, target);
 }
 
 // ---- saved places and recent searches (kept in this browser only) ----
@@ -477,6 +478,7 @@ function showPlace(p) {
     <div class="media" id="place-media"></div>
     <div class="cat">${esc(prettyCat(p.category) || p.type || '')}</div>
     <h2>${esc(p.name)}</h2>
+    <div class="rating-line hidden" id="place-rating"></div>
     <div class="addr">${esc(p.address || '')}</div>
     <p class="about hidden" id="place-about"></p>
     <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${k === 'Website' ? `<a href="${esc(/^https?:/.test(v) ? v : `https://${v}`)}" target="_blank" rel="noopener">${esc(v)}</a>` : esc(v)}</dd>`).join('')}
@@ -490,7 +492,8 @@ function showPlace(p) {
       <button class="btn" data-a="copy">Copy coords</button>
       <button class="btn" data-a="share">Share</button>
       ${p.osm ? `<a class="btn" href="https://www.openstreetmap.org/${{ N: 'node', W: 'way', R: 'relation' }[p.osm[0]]}/${p.osm.slice(1)}" target="_blank" rel="noopener">OSM</a>` : ''}
-    </div>`;
+    </div>
+    <section class="reviews hidden" id="place-reviews"></section>`;
   box.classList.remove('hidden');
   const at = { lon: p.lon, lat: p.lat, label: p.name };
   box.querySelector('[data-a=to]').onclick = () => openDirections(null, at);
@@ -507,6 +510,148 @@ function showPlace(p) {
   const sv = box.querySelector('[data-a=sv]');
   if (sv) sv.onclick = () => openStreetView(p.lon, p.lat, /^\d{6,}$/.test(d.mapillary || '') ? d.mapillary : null);
   loadPlaceMedia(p);
+  loadReviews(p);
+}
+
+// ---------------- reviews and ratings ----------------
+// Anyone can read them. Writing needs a Google sign-in; the server keeps only the name and photo.
+let me = null; // { name, picture } when signed in
+const meReady = cfg.reviews ? api('/auth/me').then((r) => { me = r.user; }).catch(() => {}) : Promise.resolve();
+const stars = (n) => '★★★★★'.slice(0, Math.round(n)) + '☆☆☆☆☆'.slice(0, 5 - Math.round(n));
+const ratingText = (s) => (s?.count ? `${s.average.toFixed(1)} ★ (${s.count})` : '');
+const postJson = (url, body, method = 'POST') => api(url, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
+
+let gsiLoading = null;
+/** Draws Google's own sign-in button into `holder`; `done` runs after a successful sign-in. */
+function googleButton(holder, done) {
+  gsiLoading ||= new Promise((resolve, reject) => {
+    const s = el('script', { src: 'https://accounts.google.com/gsi/client', async: true });
+    s.onload = resolve;
+    s.onerror = () => { gsiLoading = null; reject(new Error('Could not load Google sign-in')); };
+    document.head.append(s);
+  });
+  gsiLoading.then(() => {
+    window.google.accounts.id.initialize({
+      client_id: cfg.reviews.googleClientId,
+      callback: async ({ credential }) => {
+        try { me = (await postJson('/auth/google', { credential })).user; done(); } catch (e) { toast(e.message, 4000); }
+      },
+    });
+    window.google.accounts.id.renderButton(holder, { theme: state.theme === 'dark' || state.theme === 'satellite' ? 'filled_black' : 'outline', size: 'large', text: 'signin_with', shape: 'pill' });
+  }).catch((e) => { holder.textContent = e.message; });
+}
+
+async function loadReviews(p) {
+  if (!cfg.reviews) return;
+  const key = placeKey(p);
+  const box = $('#place');
+  let data;
+  try {
+    await meReady;
+    data = await api(`/api/reviews?place=${encodeURIComponent(key)}`);
+  } catch { return; }
+  if (box.dataset.key !== key || box.classList.contains('hidden')) return; // the user moved on
+  const line = $('#place-rating');
+  line.textContent = data.summary.count ? `${stars(data.summary.average)} ${data.summary.average.toFixed(1)} · ${data.summary.count} review${data.summary.count > 1 ? 's' : ''}` : '';
+  line.classList.toggle('hidden', !data.summary.count);
+
+  const sec = $('#place-reviews');
+  sec.classList.remove('hidden');
+  const mine = data.reviews.find((r) => r.mine);
+  const canPost = !!cfg.reviews.googleClientId || cfg.reviews.devLogin;
+  const form = el('div', { className: 'review-form' });
+  const reload = () => loadReviews(p);
+
+  if (me) {
+    let rating = mine?.rating || 0;
+    const picker = el('div', { className: 'star-picker', role: 'radiogroup', ariaLabel: 'Your rating' });
+    const paint = () => [...picker.children].forEach((b, i) => { b.textContent = i < rating ? '★' : '☆'; b.classList.toggle('on', i < rating); });
+    for (let i = 1; i <= 5; i++) {
+      const b = el('button', { type: 'button', title: `${i} star${i > 1 ? 's' : ''}`, ariaLabel: `${i} star${i > 1 ? 's' : ''}` });
+      b.onclick = () => { rating = i; paint(); };
+      picker.append(b);
+    }
+    paint();
+    const text = el('textarea', { maxLength: 1000, rows: 3, placeholder: 'Share your experience (optional)', value: mine?.text || '' });
+    const post = el('button', { className: 'btn primary', textContent: mine ? 'Update review' : 'Post review' });
+    post.onclick = async () => {
+      if (!rating) return toast('Choose a star rating first');
+      post.disabled = true;
+      try {
+        await postJson('/api/reviews', { place: key, name: p.name, lon: p.lon, lat: p.lat, rating, text: text.value });
+        toast(mine ? 'Review updated' : 'Thanks for your review!');
+        reload();
+      } catch (e) { toast(e.message, 4000); post.disabled = false; }
+    };
+    const row = el('div', { className: 'review-actions' }, post);
+    if (mine) {
+      const del = el('button', { className: 'btn', textContent: 'Delete' });
+      del.onclick = async () => {
+        try { await api(`/api/reviews/${mine.id}`, { method: 'DELETE' }); toast('Review deleted'); reload(); } catch (e) { toast(e.message); }
+      };
+      row.append(del);
+    }
+    const out = el('button', { className: 'link-btn', textContent: 'Sign out' });
+    out.onclick = async () => { await postJson('/auth/logout').catch(() => {}); me = null; reload(); };
+    form.append(
+      el('div', { className: 'review-who' }, `${mine ? 'Your review' : 'Rate this place'} · signed in as ${me.name} `, out),
+      picker, text, row,
+      el('div', { className: 'review-note', textContent: 'Your Google name and photo are shown with your review.' }),
+    );
+  } else if (canPost) {
+    const open = el('button', { className: 'btn', textContent: '✎ Write a review' });
+    open.onclick = () => {
+      const holder = el('div', { className: 'gsi-holder' });
+      form.replaceChildren(el('div', { className: 'review-note', textContent: 'Sign in to rate and review. Only your Google name and photo are used.' }), holder);
+      if (cfg.reviews.googleClientId) googleButton(holder, reload);
+      if (cfg.reviews.devLogin) {
+        const dev = el('button', { className: 'btn', textContent: 'Test sign-in (local only)' });
+        dev.onclick = async () => { me = (await postJson('/auth/dev', { name: 'Test User' })).user; reload(); };
+        holder.append(dev);
+      }
+    };
+    form.append(open);
+  }
+
+  const list = el('div', { className: 'review-list' }, ...data.reviews.map((r) => {
+    const avatar = r.user.picture
+      ? el('img', { className: 'avatar', src: r.user.picture, alt: '', referrerPolicy: 'no-referrer' })
+      : el('span', { className: 'avatar', textContent: (r.user.name || '?')[0].toUpperCase() });
+    const when = new Date(r.created_at).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
+    const head = el('div', { className: 'review-head' }, avatar,
+      el('div', {}, el('b', { textContent: r.user.name }), el('span', { className: 'review-meta', textContent: `${stars(r.rating)} · ${when}${r.edited ? ' · edited' : ''}` })));
+    const item = el('div', { className: 'review' }, head);
+    if (r.text) item.append(el('p', { textContent: r.text }));
+    if (me && !r.mine) {
+      const rep = el('button', { className: 'link-btn review-report', textContent: 'Report' });
+      rep.onclick = async () => {
+        const reason = window.prompt('What is wrong with this review? (optional)');
+        if (reason === null) return;
+        try { await postJson(`/api/reviews/${r.id}/report`, { reason }); toast('Thanks. We will take a look.'); rep.remove(); } catch (e) { toast(e.message); }
+      };
+      item.append(rep);
+    }
+    return item;
+  }));
+  sec.replaceChildren(
+    el('h3', { textContent: data.summary.count ? `Reviews (${data.summary.count})` : 'Reviews' }),
+    form,
+    data.reviews.length ? list : el('div', { className: 'review-note', textContent: canPost ? 'No reviews yet. Be the first.' : 'No reviews yet.' }),
+  );
+}
+
+/** Adds "4.5 ★ (12)" to search results that have reviews. */
+async function decorateRatings(list, target) {
+  if (!cfg.reviews) return;
+  const keyed = list.map((r, i) => ({ i, key: !r.header && !r.route && !r.coords && r.lat != null ? placeKey(r) : null })).filter((x) => x.key);
+  if (!keyed.length) return;
+  try {
+    const sums = await api(`/api/reviews/summary?places=${keyed.map((x) => encodeURIComponent(x.key)).join(';')}`);
+    for (const { i, key } of keyed) {
+      const li = target.children[i];
+      if (sums[key] && li && !li.querySelector('.r')) li.querySelector('.s')?.prepend(el('span', { className: 'r', textContent: `${ratingText(sums[key])} · ` }));
+    }
+  } catch { /* ratings are a nice-to-have */ }
 }
 
 // ---------------- place photo and description ----------------

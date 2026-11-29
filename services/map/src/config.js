@@ -49,6 +49,12 @@ export const config = {
       },
   // Street View: Mapillary client access token (public by design, starts with "MLY|"). Empty = no Street View.
   mapillaryToken: env.MAPILLARY_TOKEN || '',
+  // Reviews and ratings. They live outside the map data, in USER_DATA_DIR (a Railway volume in production).
+  userDataDir: path.resolve(env.USER_DATA_DIR || path.join(here, '..', '..', '..', 'data', 'user')),
+  googleClientId: env.GOOGLE_CLIENT_ID || '', // Google sign-in for writing reviews; empty = read-only reviews
+  sessionSecret: env.SESSION_SECRET || '', // optional: otherwise generated once and stored with the reviews
+  adminPassword: env.ADMIN_PASSWORD || '', // 8+ characters; enables the /admin moderation page
+  devLogin: env.DEV_LOGIN === '1', // local testing only: sign in without Google
   // Default view: whole Philippines
   defaultCenter: [122.0, 12.3],
   defaultZoom: 5.4,
