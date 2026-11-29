@@ -39,7 +39,7 @@ const store = (() => { try { return window.localStorage; } catch { return null; 
 const saved = (k, d) => { try { return store?.getItem(`wavhub:${k}`) ?? d; } catch { return d; } };
 const save = (k, v) => { try { store?.setItem(`wavhub:${k}`, v); } catch { /* private mode */ } };
 
-const cfg = await api('/config.json');
+const cfg = window.__WAVMAP_CONFIG__ || await api('/config.json'); // normally written into the page by the server
 const state = {
   theme: params.get('style') || saved('theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
   lang: saved('lang', 'en'),

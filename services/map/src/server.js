@@ -49,8 +49,19 @@ const bad = (res, msg) => res.status(400).json({ error: msg });
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 // ---------- middleware ----------
-app.use(compression({ filter: (req, res) => !req.path.startsWith('/tiles/') && compression.filter(req, res) }));
+// Tiles are stored gzipped already. Fonts are protobuf, which the default filter skips, yet they shrink ~45%.
+app.use(compression({
+  filter: (req, res) => !req.path.startsWith('/tiles/') && !req.path.startsWith('/transit/')
+    && (req.path.startsWith('/fonts/') || compression.filter(req, res)),
+}));
 app.use(express.json({ limit: '1mb' }));
+
+// Answers from the API and the sign-in endpoints can depend on who is asking (staff-only places, your
+// own review, sessions). Default them to "never store"; public, cacheable routes set their own header.
+app.use(['/api', '/auth', '/config.json'], (req, res, next) => {
+  res.set('cache-control', 'no-store');
+  next();
+});
 
 // Public map assets (tiles, styles, fonts) are open to every origin.
 app.use(['/tiles', '/tiles.json', '/transit', '/transit.json', '/styles', '/fonts', '/sprite', '/data'], (req, res, next) => {
@@ -103,7 +114,7 @@ app.get('/tiles/:z/:x/:y.pbf', wrap(async (req, res) => {
   const z = Number(req.params.z), x = Number(req.params.x), y = Number(req.params.y);
   if (![z, x, y].every(Number.isInteger)) return res.sendStatus(400);
   const tile = await tiles.get(z, x, y);
-  res.set('cache-control', 'public, max-age=86400');
+  res.set('cache-control', 'public, max-age=86400, stale-while-revalidate=604800');
   if (!tile) return res.sendStatus(204);
   res.set('content-type', 'application/x-protobuf');
   res.set('vary', 'accept-encoding');
@@ -136,7 +147,7 @@ app.get('/fonts/:stack/:range.pbf', (req, res) => {
     if (font.includes('..') || font.includes('/')) continue;
     const file = path.join(fontsDir, font, `${req.params.range}.pbf`);
     if (fs.existsSync(file)) {
-      res.set({ 'content-type': 'application/x-protobuf', 'cache-control': 'public, max-age=604800' });
+      res.set({ 'content-type': 'application/x-protobuf', 'cache-control': 'public, max-age=604800, stale-while-revalidate=604800' });
       return res.sendFile(file);
     }
   }
@@ -199,7 +210,7 @@ app.get('/transit/:z/:x/:y.pbf', (req, res) => {
   const z = Number(req.params.z), x = Number(req.params.x), y = Number(req.params.y);
   if (![z, x, y].every(Number.isInteger)) return res.sendStatus(400);
   const data = transit.tile(z, x, y);
-  res.set({ 'cache-control': 'public, max-age=86400', vary: 'accept-encoding' });
+  res.set({ 'cache-control': 'public, max-age=86400, stale-while-revalidate=604800', vary: 'accept-encoding' });
   if (!data) return res.sendStatus(204);
   res.set('content-type', 'application/x-protobuf');
   if (/\bgzip\b/.test(req.get('accept-encoding') || '')) {
@@ -280,15 +291,30 @@ app.post('/api/snap', wrap(async (req, res) => {
 
 // ---------- web app ----------
 app.get('/healthz', (req, res) => res.json({ ok: true, tiles: tiles.ready, search: search.ready }));
-app.get('/config.json', (req, res) => res.json({
+const clientConfig = () => ({
   brand: config.brand, center: config.defaultCenter, zoom: config.defaultZoom, bounds: config.bounds,
   routing: router.enabled, places: places ? { staffConfigured: places.configured } : null,
   reviews: reviews.enabled ? { googleClientId: config.googleClientId || null, devLogin: config.devLogin } : null,
   traffic: config.traffic, terrain: config.terrain, transit: transit.ready ? transit.info : null, mapillary: config.mapillaryToken || null, categories: Object.entries(QUICK_CATEGORIES).map(([id, c]) => ({ id, label: c.label })), modes: Object.keys(MODES),
-}));
+});
+app.get('/config.json', (req, res) => res.json(clientConfig()));
+
+// The map page with the config written into it, plus a tiny script that starts downloading the map
+// style while the (much larger) map library is still loading.
+const EARLY = "(function(){try{var s=localStorage,q=new URLSearchParams(location.search),t=q.get('style')||s.getItem('wavhub:theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');fetch('/styles/'+t+'.json?lang='+(s.getItem('wavhub:lang')||'en')+(s.getItem('wavhub:3d')==='1'?'&3d=1':''));fetch(location.origin+'/tiles.json')}catch(e){}})();";
+app.get('/', (req, res) => {
+  const html = fs.readFileSync(path.join(config.publicDir, 'index.html'), 'utf8');
+  const cfg = JSON.stringify(clientConfig()).replace(/</g, '\\u003c');
+  res.set({ 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
+  res.send(html.replace('<script src="/app.js" type="module"></script>', `<script>window.__WAVMAP_CONFIG__=${cfg};${EARLY}</script>\n  <script src="/app.js" type="module"></script>`));
+});
 app.use('/vendor/mapillary', express.static(path.join(path.dirname(fileURLToPath(import.meta.resolve('mapillary-js/package.json'))), 'dist'), { maxAge: '7d' }));
 app.use('/vendor/maplibre', express.static(path.join(path.dirname(fileURLToPath(import.meta.resolve('maplibre-gl/package.json'))), 'dist'), { maxAge: '7d' }));
-app.use(express.static(config.publicDir, { extensions: ['html'], setHeaders: (res) => res.set('cache-control', 'no-cache') }));
+app.use(express.static(config.publicDir, {
+  extensions: ['html'],
+  // code and pages are always revalidated; the icon sheet and app icon change rarely
+  setHeaders: (res, file) => res.set('cache-control', /[\\/]sprite[\\/]|icon\.svg$/.test(file) ? 'public, max-age=86400, stale-while-revalidate=604800' : 'no-cache'),
+}));
 
 app.use((err, req, res, _next) => {
   const status = err.status || 500;
@@ -307,4 +333,19 @@ async function loadData() {
 app.listen(config.port, () => console.log(`${config.brand} listening on :${config.port}${router.enabled ? ` · routing ${config.valhallaUrl}` : ' · routing off'}`));
 await ensureData(config).catch((e) => console.error('Data download failed:', e.message));
 await loadData();
+
+async function warmUp() {
+  for (const name of ['ph.pmtiles', 'transit.db', 'search.db']) {
+    const file = path.join(config.dataDir, name);
+    if (!fs.existsSync(file)) continue;
+    const started = Date.now();
+    let bytes = 0;
+    for await (const chunk of fs.createReadStream(file, { highWaterMark: 4 << 20 })) {
+      bytes += chunk.length;
+      await new Promise((r) => setImmediate(r)); // let waiting requests run between chunks
+    }
+    console.log(`Warmed ${name}: ${(bytes / 1e6).toFixed(0)} MB in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+  }
+}
+warmUp().catch((e) => console.error('Warm-up failed:', e.message));
 process.on('SIGHUP', loadData); // reload after replacing data files

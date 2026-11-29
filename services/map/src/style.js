@@ -62,7 +62,8 @@ const POI_COLORS = [
 const FONT = {
   regular: ['Noto Sans Regular'],
   bold: ['Noto Sans Bold'],
-  italic: ['Noto Sans Italic'],
+  // water and peak names used an italic face; one face less means ~80-190 KB less to download
+  italic: ['Noto Sans Regular'],
 };
 
 function nameExpr(lang) {
@@ -309,7 +310,7 @@ export function buildStyle({ theme = 'light', lang = 'en', baseUrl, brand = 'WAV
       id: 'mountain-peak', type: 'symbol', source: src, 'source-layer': 'mountain_peak', minzoom: 10,
       filter: ['<=', ['get', 'rank'], 5],
       layout: {
-        'text-field': ['format', '▲ ', {}, name, {}, ['case', ['has', 'ele'], ['concat', '\n', ['to-string', ['get', 'ele']], ' m'], ''], { 'font-scale': 0.85 }],
+        'text-field': ['format', name, {}, ['case', ['has', 'ele'], ['concat', '\n', ['to-string', ['get', 'ele']], ' m'], ''], { 'font-scale': 0.85 }],
         'text-font': FONT.italic, 'text-size': 11,
       },
       paint: textPaint('#7a5b3a'),
