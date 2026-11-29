@@ -78,14 +78,17 @@ baked into the Docker image, so no Railway volume is needed.
 | `GOOGLE_CLIENT_ID` | Google OAuth client ID (Web application) for signing in to write reviews. Empty = reviews are read-only |
 | `ADMIN_PASSWORD` | 8+ characters. Enables the moderation page at `/admin` |
 | `USER_DATA_DIR` | Where `reviews.db` lives. In the Docker image this is `/app/userdata`, which **must be a Railway volume** or reviews are lost on every deploy |
+| `BACKUP_TOKEN` | 24+ random characters. Lets the off-site backup job (private repo `wavhub-map-backups`) download the reviews from `/api/backup` |
 | `SESSION_SECRET` | Optional. Signs the sign-in cookie; generated and stored with the reviews when not set |
 | `MAP_BRAND` | Name shown in the UI (default `WAVHub Map`) |
 
 ### Reviews: what is stored
 
 Reviews are WAVHub's own data, not OpenStreetMap's. For each reviewer the server keeps the Google
-account id, display name and profile photo URL — no email address and no password. Back up the
-volume (`reviews.db`) if the reviews matter: it is the one thing the weekly data build cannot recreate.
+account id, display name and profile photo URL — no email address and no password. Reviews are the
+one thing the weekly data build cannot recreate, so they are backed up three ways: a snapshot on the
+volume every day (kept 14 days), **Download backup now** and **Restore from a backup file** on `/admin`,
+and an encrypted daily copy in the private repo `wavhub-map-backups` (see its README for restoring).
 `DEV_LOGIN=1` adds a sign-in without Google for local testing; never set it on a public server.
 
 ## Run locally (Windows / macOS / Linux)

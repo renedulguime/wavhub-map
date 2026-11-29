@@ -34,6 +34,9 @@
     .tag { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; }
     .tag.warn { color: var(--warn); } .tag.bad { color: var(--bad); }
     .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .h2 { font-size: 16px; margin: 24px 0 8px; }
+    .filebtn { border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+    .snapshots { margin: 10px 0 0; padding-left: 18px; color: var(--fg2); font-size: 13px; }
     #msg { color: var(--bad); }
     [hidden] { display: none !important; }
   </style>
@@ -59,6 +62,16 @@
       <button id="lock">Lock</button>
     </div>
     <div id="list"></div>
+
+    <h2 class="h2">Backups</h2>
+    <div class="card">
+      <p class="meta" id="backup-info">Loading…</p>
+      <div class="actions">
+        <button id="backup-download" class="primary">Download backup now</button>
+        <label class="filebtn">Restore from a backup file…<input id="restore-file" type="file" accept=".db,application/octet-stream" hidden /></label>
+      </div>
+      <ul id="snapshots" class="snapshots"></ul>
+    </div>
   </section>
 </main>
 <script>
@@ -84,6 +97,7 @@
       $('#stats').replaceChildren(...[['Reviews', t.reviews], ['Reported', t.reported], ['Hidden', t.hidden || 0], ['Reviewers', t.users]]
         .map(([k, v]) => el('div', { className: 'stat' }, el('b', { textContent: v ?? 0 }), k)));
       $('#list').replaceChildren(...(data.reviews.length ? data.reviews.map(card) : [el('p', { className: 'meta', textContent: 'Nothing here.' })]));
+      loadBackups();
     } catch (e) {
       if (e.status === 401 || e.status === 503) { password = ''; sessionStorage.removeItem('wavmap-admin'); $('#login').hidden = false; $('#panel').hidden = true; }
       $('#msg').textContent = e.message;
@@ -115,6 +129,36 @@
       r.banned ? act('Unblock user', 'unban') : act('Block user', 'ban', 'danger')));
     return c;
   }
+
+  // ---------- backups ----------
+  const kb = (n) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+  async function loadBackups() {
+    try {
+      const b = await call('/api/admin/backups');
+      $('#backup-info').textContent = `A snapshot is saved on the server every day and kept for ${b.keep_days} days. Off-site backup: ${b.offsite ? 'enabled (BACKUP_TOKEN is set)' : 'not set up yet (BACKUP_TOKEN is missing)'}.`;
+      $('#snapshots').replaceChildren(...b.snapshots.map((s) => el('li', { textContent: `${s.name} · ${kb(s.bytes)} · ${new Date(s.at).toLocaleString()}` })));
+    } catch (e) { $('#backup-info').textContent = e.message; }
+  }
+  $('#backup-download').onclick = async () => {
+    try {
+      const res = await fetch('/api/admin/backup', { headers: { 'x-admin-password': password } });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Error ${res.status}`);
+      const a = el('a', { href: URL.createObjectURL(await res.blob()), download: `wavmap-reviews-${new Date().toISOString().slice(0, 10)}.db` });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    } catch (e) { alert(e.message); }
+  };
+  $('#restore-file').onchange = async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!confirm(`Replace ALL current reviews with the contents of "${file.name}"?\n\nThe current reviews are kept on the server for 30 days as a pre-restore copy, and the site restarts for a few seconds.`)) return;
+    try {
+      const r = await call('/api/admin/restore', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file });
+      alert(`Restored: ${r.reviews} reviews from ${r.users} people. The server is restarting; this page reloads in 15 seconds.`);
+      setTimeout(() => location.reload(), 15000);
+    } catch (err) { alert(err.message); }
+  };
 
   $('#login').onsubmit = (e) => { e.preventDefault(); password = $('#pw').value; $('#msg').textContent = ''; load(); };
   document.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { filter = b.dataset.f; document.querySelectorAll('[data-f]').forEach((x) => x.classList.toggle('on', x === b)); load(); }; });

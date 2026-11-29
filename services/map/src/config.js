@@ -55,6 +55,7 @@ export const config = {
   sessionSecret: env.SESSION_SECRET || '', // optional: otherwise generated once and stored with the reviews
   adminPassword: env.ADMIN_PASSWORD || '', // 8+ characters; enables the /admin moderation page
   devLogin: env.DEV_LOGIN === '1', // local testing only: sign in without Google
+  backupToken: env.BACKUP_TOKEN || '', // 24+ characters; lets the off-site backup job download the reviews
   // Default view: whole Philippines
   defaultCenter: [122.0, 12.3],
   defaultZoom: 5.4,

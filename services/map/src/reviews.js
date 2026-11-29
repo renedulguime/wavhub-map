@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import express from 'express';
 import { DatabaseSync } from 'node:sqlite';
 
 const SESSION_COOKIE = 'wavmap_session';
@@ -94,10 +95,42 @@ function openDb(dir) {
   return db;
 }
 
+/** A restore uploaded through the admin page is swapped in here, before the database is opened. */
+function applyPendingRestore(dir) {
+  const pending = path.join(dir, 'reviews.db.restore');
+  if (!fs.existsSync(pending)) return;
+  const live = path.join(dir, 'reviews.db');
+  const keep = path.join(dir, 'backups');
+  fs.mkdirSync(keep, { recursive: true });
+  if (fs.existsSync(live)) {
+    // Copy through SQLite, not by renaming the file: recent changes may still sit in the -wal file
+    // next to it, and a plain rename would leave them behind.
+    const copy = path.join(keep, `pre-restore-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
+    const old = new DatabaseSync(live);
+    try { old.exec(`VACUUM INTO '${copy.replaceAll("'", "''")}'`); } finally { old.close(); }
+    for (const ext of ['', '-wal', '-shm']) fs.rmSync(live + ext, { force: true });
+  }
+  fs.renameSync(pending, live);
+  console.log('Reviews: restored from the uploaded backup; the previous database was kept in backups/pre-restore-*.db');
+}
+
+/** Opens a SQLite file read-only and checks that it really is a healthy reviews database. */
+function inspectBackup(file) {
+  const d = new DatabaseSync(file, { readOnly: true });
+  try {
+    if (d.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok') throw new Error('The file is damaged');
+    const tables = new Set(d.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((t) => t.name));
+    if (!tables.has('review') || !tables.has('user')) throw new Error('This is not a WAVMAP reviews backup');
+    return { reviews: d.prepare('SELECT COUNT(*) AS c FROM review').get().c, users: d.prepare('SELECT COUNT(*) AS c FROM user').get().c };
+  } finally { d.close(); }
+}
+
 export function registerReviews(app, config, { devLogin = false } = {}) {
   const clientId = config.googleClientId;
   let db;
   try {
+    fs.mkdirSync(config.userDataDir, { recursive: true });
+    applyPendingRestore(config.userDataDir);
     db = openDb(config.userDataDir);
   } catch (e) {
     console.error(`Reviews disabled: cannot open ${config.userDataDir} (${e.message})`);
@@ -317,6 +350,85 @@ export function registerReviews(app, config, { devLogin = false } = {}) {
     else if (action === 'unban') q.ban.run(0, r.user_id);
     else return fail(res, 400, 'Unknown action');
     res.json({ ok: true });
+  });
+
+  // ---------- backups ----------
+  // 1. a snapshot on the volume every day (protects against mistakes and bad deploys)
+  // 2. GET /api/backup with a token: a fresh copy for the off-site backup job
+  // 3. download / restore from the admin page
+  const backupDir = path.join(config.userDataDir, 'backups');
+  const KEEP_SNAPSHOTS = 14;
+  const snapshotTo = (file) => {
+    fs.rmSync(file, { force: true });
+    db.exec(`VACUUM INTO '${file.replaceAll("'", "''")}'`); // a consistent copy, safe while the site is in use
+    return file;
+  };
+  const listSnapshots = () => (fs.existsSync(backupDir) ? fs.readdirSync(backupDir) : [])
+    .filter((f) => /^(reviews|pre-restore)-.+\.db$/.test(f))
+    .map((f) => { const s = fs.statSync(path.join(backupDir, f)); return { name: f, bytes: s.size, at: s.mtime.toISOString() }; })
+    .sort((a, b) => b.at.localeCompare(a.at));
+  function dailySnapshot() {
+    try {
+      fs.mkdirSync(backupDir, { recursive: true });
+      const file = path.join(backupDir, `reviews-${new Date().toISOString().slice(0, 10)}.db`);
+      if (!fs.existsSync(file)) snapshotTo(file);
+      const dated = listSnapshots().filter((s) => s.name.startsWith('reviews-'));
+      for (const old of dated.slice(KEEP_SNAPSHOTS)) fs.rmSync(path.join(backupDir, old.name), { force: true });
+      // copies made before a restore are kept for 30 days
+      for (const s of listSnapshots().filter((x) => x.name.startsWith('pre-restore-') && Date.now() - Date.parse(x.at) > 30 * 86400e3)) fs.rmSync(path.join(backupDir, s.name), { force: true });
+    } catch (e) { console.error('Reviews: snapshot failed:', e.message); }
+  }
+  dailySnapshot();
+  setInterval(dailySnapshot, 6 * 3600e3).unref();
+
+  const sendFreshCopy = (res) => {
+    const tmp = path.join(config.userDataDir, `export-${crypto.randomBytes(6).toString('hex')}.db`);
+    try {
+      snapshotTo(tmp);
+      // the key that signs sign-in cookies never leaves the server: a restored copy gets a new one
+      // (everyone simply signs in again)
+      const copy = new DatabaseSync(tmp);
+      copy.exec("DELETE FROM setting WHERE k = 'session_secret'; VACUUM;");
+      copy.close();
+      const info = inspectBackup(tmp);
+      res.set({
+        'content-type': 'application/vnd.sqlite3', 'cache-control': 'no-store',
+        'content-disposition': `attachment; filename="wavmap-reviews-${new Date().toISOString().slice(0, 10)}.db"`,
+        'x-wavmap-reviews': String(info.reviews), 'x-wavmap-users': String(info.users),
+      });
+      res.send(fs.readFileSync(tmp));
+    } catch (e) {
+      fail(res, 500, `Backup failed: ${e.message}`);
+    } finally { fs.rmSync(tmp, { force: true }); }
+  };
+
+  // off-site job: needs BACKUP_TOKEN (24+ characters) in the x-backup-token header
+  app.get('/api/backup', (req, res) => {
+    const want = Buffer.from(String(config.backupToken || ''));
+    const given = Buffer.from(String(req.get('x-backup-token') || ''));
+    if (want.length < 24) return fail(res, 503, 'Set BACKUP_TOKEN (24+ characters) on the server to enable off-site backups');
+    if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) return fail(res, 401, 'Wrong backup token');
+    sendFreshCopy(res);
+  });
+
+  app.get('/api/admin/backup', needAdmin, (req, res) => sendFreshCopy(res));
+  app.get('/api/admin/backups', needAdmin, (req, res) => res.json({ keep_days: KEEP_SNAPSHOTS, offsite: String(config.backupToken || '').length >= 24, snapshots: listSnapshots() }));
+
+  // Restore: the uploaded file is checked, then swapped in when the server restarts a moment later.
+  app.post('/api/admin/restore', needAdmin, express.raw({ type: 'application/octet-stream', limit: '200mb' }), (req, res) => {
+    if (!Buffer.isBuffer(req.body) || req.body.length < 100) return fail(res, 400, 'Upload the .db backup file');
+    const tmp = path.join(config.userDataDir, 'reviews.db.incoming');
+    try {
+      fs.writeFileSync(tmp, req.body);
+      const info = inspectBackup(tmp);
+      fs.renameSync(tmp, path.join(config.userDataDir, 'reviews.db.restore'));
+      res.json({ ok: true, ...info, note: 'Backup accepted. The server restarts now and comes back with the restored reviews.' });
+      console.log(`Reviews: restore accepted (${info.reviews} reviews, ${info.users} users); restarting`);
+      setTimeout(() => process.exit(1), 800).unref(); // the platform restarts the service; the swap happens at start-up
+    } catch (e) {
+      fs.rmSync(tmp, { force: true });
+      fail(res, 400, `Not restored: ${e.message}`);
+    }
   });
 
   const stats = () => db.prepare("SELECT COUNT(*) AS reviews, (SELECT COUNT(*) FROM user) AS users FROM review WHERE status = 'visible'").get();
