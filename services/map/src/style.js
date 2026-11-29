@@ -258,6 +258,20 @@ export function buildStyle({ theme = 'light', lang = 'en', baseUrl, brand = 'WAV
       paint: textPaint(c.roadText, 1.6),
     },
     {
+      // small arrows showing the direction of one-way streets
+      id: 'road-oneway', type: 'symbol', source: src, 'source-layer': 'transportation', minzoom: 15.5,
+      filter: ['all',
+        ['in', ['get', 'oneway'], ['literal', [1, -1]]],
+        ['in', ['get', 'class'], ['literal', ['trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service']]]],
+      layout: {
+        'symbol-placement': 'line', 'symbol-spacing': 140,
+        'icon-image': 'oneway', 'icon-size': ['interpolate', ['linear'], ['zoom'], 15.5, 0.5, 18, 0.8],
+        'icon-rotate': ['match', ['get', 'oneway'], -1, 180, 0],
+        'icon-padding': 4, 'icon-allow-overlap': false,
+      },
+      paint: { 'icon-opacity': 0.75 },
+    },
+    {
       id: 'road-ref', type: 'symbol', source: src, 'source-layer': 'transportation_name', minzoom: 9, maxzoom: 15,
       filter: ['all', ['has', 'ref'], ['in', ['get', 'class'], ['literal', ['motorway', 'trunk', 'primary']]]],
       layout: { 'symbol-placement': 'line', 'text-field': ['get', 'ref'], 'text-font': FONT.bold, 'text-size': 10, 'symbol-spacing': 500, 'text-rotation-alignment': 'viewport' },

@@ -101,21 +101,35 @@ function badgeSvg(icon, color, ratio) {
   </svg>`;
 }
 
+// Icons that are not badges. "oneway" points along +x, the direction MapLibre lays symbols along a line.
+const RAW = {
+  oneway: (px) => `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 22 22">
+    <path d="M3 11h13M11.5 6l5 5-5 5" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M3 11h13M11.5 6l5 5-5 5" fill="none" stroke="#5f6b7a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`,
+};
+
 fs.mkdirSync(outDir, { recursive: true });
-const names = Object.keys(ICONS);
+const names = [...Object.keys(ICONS), ...Object.keys(RAW)];
 for (const ratio of [1, 2]) {
   const cell = SIZE * ratio;
   const rows = Math.ceil(names.length / COLS);
   const sheet = new PNG({ width: COLS * cell, height: rows * cell });
   const index = {};
   names.forEach((name, i) => {
-    const [icon, group] = ICONS[name];
-    if (!fs.existsSync(path.join(makiDir, `${icon}.svg`))) throw new Error(`Maki icon not found: ${icon} (for ${name})`);
-    const png = PNG.sync.read(new Resvg(badgeSvg(icon, COLORS[group], ratio)).render().asPng());
+    let svg;
+    if (RAW[name]) svg = RAW[name](cell);
+    else {
+      const [icon, group] = ICONS[name];
+      if (!fs.existsSync(path.join(makiDir, `${icon}.svg`))) throw new Error(`Maki icon not found: ${icon} (for ${name})`);
+      svg = badgeSvg(icon, COLORS[group], ratio);
+    }
+    // no text in these icons: skipping system fonts makes each render milliseconds instead of ~0.7 s
+    const png = PNG.sync.read(new Resvg(svg, { font: { loadSystemFonts: false } }).render().asPng());
     const x = (i % COLS) * cell;
     const y = Math.floor(i / COLS) * cell;
     PNG.bitblt(png, sheet, 0, 0, cell, cell, x, y);
-    index[`poi-${name}`] = { x, y, width: cell, height: cell, pixelRatio: ratio };
+    index[RAW[name] ? name : `poi-${name}`] = { x, y, width: cell, height: cell, pixelRatio: ratio };
   });
   const suffix = ratio === 1 ? '' : '@2x';
   fs.writeFileSync(path.join(outDir, `wavhub${suffix}.png`), PNG.sync.write(sheet));

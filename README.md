@@ -12,6 +12,9 @@ servers — no Google Maps, no Mapbox, no per-request fees.
 | Directions: car, motorcycle, tricycle, bike, walk, truck, bus · alternatives · avoid tolls/ferries · multi-stop | Valhalla routing service |
 | Reachable area (isochrones), distance matrix, stop-order optimisation, GPS trace snapping | Valhalla |
 | Measure distance, share links, embed (`?embed=1`), installable PWA, long-press / right-click menu | Web app |
+| Turn-by-turn navigation with voice, rerouting when off route, ETA, avoid highways, stop-order optimisation | Web app + Valhalla |
+| Transit layer (rail lines, stations, terminals), Biking layer, one-way arrows, POI icons | Own vector tiles + own sprite (`tools/sprite`) |
+| Coordinate search, saved places, recent searches, "Search this area" | Web app (saved in the browser) |
 | Developer API + drop-in MapLibre style URLs for web, Android, iOS, Flutter | See `/docs` on the running server |
 
 ## How it fits together

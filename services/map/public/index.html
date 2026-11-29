@@ -46,9 +46,12 @@
         <button id="swap" class="link-btn">⇅ Swap</button>
         <label class="opt"><input type="checkbox" id="avoid-tolls" /> Avoid tolls</label>
         <label class="opt"><input type="checkbox" id="avoid-ferries" /> Avoid ferries</label>
+        <label class="opt"><input type="checkbox" id="avoid-highways" /> Avoid highways</label>
+        <button id="optimize" class="link-btn hidden" title="Find the shortest order to visit the stops">⤨ Optimize stop order</button>
       </div>
       <ul id="stop-results" class="results"></ul>
       <div id="routes" class="routes"></div>
+      <button id="nav-start" class="btn primary nav-start hidden">▶ Start navigation</button>
       <ol id="steps" class="steps"></ol>
     </section>
 
@@ -75,6 +78,8 @@
     <div class="pop-title">Map style</div>
     <div id="theme-list" class="theme-list"></div>
     <label class="opt hidden" id="opt-traffic-row"><input type="checkbox" id="opt-traffic" /> Traffic</label>
+    <label class="opt"><input type="checkbox" id="opt-transit" /> Transit (rail lines, stations)</label>
+    <label class="opt"><input type="checkbox" id="opt-biking" /> Biking (bike lanes, paths)</label>
     <label class="opt"><input type="checkbox" id="opt-3d" /> 3D buildings</label>
     <label class="opt">Labels
       <select id="opt-lang">
@@ -93,6 +98,23 @@
 
   <div id="traffic-legend" class="traffic-legend hidden" aria-label="Traffic legend">
     <span>Fast</span><i style="background:#30b455"></i><i style="background:#f5a623"></i><i style="background:#e5484d"></i><i style="background:#8f1d21"></i><span>Slow</span>
+  </div>
+  <button id="search-area" class="search-area hidden">Search this area</button>
+
+  <!-- turn-by-turn navigation banner -->
+  <div id="nav" class="nav hidden" role="status" aria-live="polite">
+    <div class="nav-main">
+      <div id="nav-dist" class="nav-dist"></div>
+      <div id="nav-instr" class="nav-instr"></div>
+    </div>
+    <div class="nav-foot">
+      <span id="nav-remaining"></span>
+      <span class="nav-btns">
+        <button id="nav-mute" class="btn" title="Voice on/off">🔊</button>
+        <button id="nav-recenter" class="btn">Re-centre</button>
+        <button id="nav-stop" class="btn">Exit</button>
+      </span>
+    </div>
   </div>
   <div id="ctx" class="ctx hidden" role="menu"></div>
   <div id="toast" class="toast hidden" role="status"></div>
