@@ -72,6 +72,17 @@
   <pre><code>{ "points": [[lon,lat], …], "mode": "car" }</code></pre>
   <p>Snap a raw GPS trace to the road network (fleet tracking, trip distance).</p>
 
+  <h2>Jeepney &amp; bus routes</h2>
+  <p>Routes come from OpenStreetMap route relations: jeepney, bus, UV Express, P2P, train and ferry. Coverage depends on what the community has mapped.</p>
+  <h3><span class="m">GET</span><code>/api/transit/near?lon=121.0279&amp;lat=14.5489&amp;radius=40</code></h3>
+  <p>Routes whose path passes within <code>radius</code> metres of the point (5–500, default 40).</p>
+  <h3><span class="m">GET</span><code>/api/transit/route/{id}</code></h3>
+  <p>One route: name, number, operator, fare and frequency when known, GeoJSON geometry and ordered stops.</p>
+  <h3><span class="m">GET</span><code>/api/transit/search?q=carousel</code></h3>
+  <p>Find routes by number, name, end points or operator.</p>
+  <h3><span class="m">GET</span><code>/transit/{z}/{x}/{y}.pbf</code> · <code>/transit.json</code></h3>
+  <p>Vector tiles of the route network (layer <code>routes</code>; <code>n</code> = number of routes on the segment, <code>k</code> = jeepney, bus, uv, p2p, rail or ferry).</p>
+
   <h2>Status</h2>
   <h3><span class="m">GET</span><code>/api/status</code></h3>
   <p>Data dates, number of indexed places and whether routing is up.</p>

@@ -56,7 +56,7 @@ These are different databases with their own licences and need a proper conflati
   search results for forms and reports.
 - **NAMRIA / PhilGIS / HDX administrative boundaries** → official barangay polygons where OSM is incomplete.
 - **Terrain (Copernicus DEM / SRTM)** → hillshade, contours and elevation-aware bike/walk routing.
-- **GTFS feeds** (LRT/MRT, EDSA Carousel, P2P where published) → public-transport routing in Valhalla.
+- **GTFS feeds** (LRT/MRT, EDSA Carousel, P2P where published) → public-transport *routing* (trip planning with transfers and times). The routes themselves are already shown from OSM route relations (about 1,600 routes: jeepney, bus, UV Express, P2P, rail, ferry), but OSM has no timetables.
 
 
 ## Attribution rule

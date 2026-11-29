@@ -16,6 +16,7 @@ servers — no Google Maps, no Mapbox, no per-request fees.
 | Transit layer (rail lines, stations, terminals), Biking layer, one-way arrows, POI icons | Own vector tiles + own sprite (`tools/sprite`) |
 | Coordinate search, saved places, recent searches, "Search this area" | Web app (saved in the browser) |
 | Terrain (hillshade + 3D), place photos and descriptions (Wikipedia / Wikimedia Commons), Street view (Mapillary) | Open elevation tiles, OSM wiki tags, Mapillary API |
+| Jeepney, bus, UV Express, P2P, train and ferry routes: network layer, "which routes pass here?", route details with stops, route search | Own route data (`transit.db`, built by `tools/transit` from OSM route relations) |
 | Developer API + drop-in MapLibre style URLs for web, Android, iOS, Flutter | See `/docs` on the running server |
 
 ## How it fits together
@@ -26,7 +27,8 @@ GitHub Actions (weekly, free)                         Railway
 │ OSM Philippines extract (Geofabrik)                 │ map service  (services/map)   │
 │   ├─ Planetiler  → ph.pmtiles    │  release assets  │  tiles, styles, fonts, search,│
 │   ├─ build-search → search.db    │ ───────────────► │  web app, /api/*              │
-│   ├─ fonts       → fonts.tar.gz  │  "data-latest"   ├───────────────────────────────┤
+│   ├─ fonts       → fonts.tar.gz  │
+│   ├─ tools/transit → transit.db  │  "data-latest"   ├───────────────────────────────┤
 │   └─ Valhalla    → valhalla_tiles.tar               │ routing service (optional)    │
 └──────────────────────────────────┘                  │  services/routing (Valhalla)  │
                                                       └───────────────────────────────┘

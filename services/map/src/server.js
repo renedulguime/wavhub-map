@@ -8,6 +8,7 @@ import compression from 'compression';
 import { config } from './config.js';
 import { TileStore } from './tiles.js';
 import { SearchIndex } from './search.js';
+import { Transit } from './transit.js';
 import { Router, MODES } from './routing.js';
 import { buildStyle, THEME_NAMES } from './style.js';
 import { QUICK_CATEGORIES } from './categories.js';
@@ -15,6 +16,7 @@ import { ensureData } from './fetch-data.js';
 
 const tiles = new TileStore(path.join(config.dataDir, 'ph.pmtiles'));
 const search = new SearchIndex(path.join(config.dataDir, 'search.db'));
+const transit = new Transit(path.join(config.dataDir, 'transit.db'));
 const router = new Router(config.valhallaUrl);
 const fontsDir = path.join(config.dataDir, 'fonts');
 const startedAt = new Date().toISOString();
@@ -49,7 +51,7 @@ app.use(compression({ filter: (req, res) => !req.path.startsWith('/tiles/') && c
 app.use(express.json({ limit: '1mb' }));
 
 // Public map assets (tiles, styles, fonts) are open to every origin.
-app.use(['/tiles', '/tiles.json', '/styles', '/fonts', '/sprite', '/data'], (req, res, next) => {
+app.use(['/tiles', '/tiles.json', '/transit', '/transit.json', '/styles', '/fonts', '/sprite', '/data'], (req, res, next) => {
   res.set('access-control-allow-origin', '*');
   next();
 });
@@ -139,6 +141,7 @@ app.get('/api/status', wrap(async (req, res) => {
     name: config.brand,
     started_at: startedAt,
     tiles: tiles.ready ? { ready: true, minzoom: tiles.header.minZoom, maxzoom: tiles.header.maxZoom, built: tiles.metadata?.['planetiler:osm:osmosisreplicationtime'] || null } : { ready: false },
+    transit: transit.info,
     search: search.ready ? { ready: true, places: Number(search.meta.places), osm_data: search.meta.osm_timestamp, built: search.meta.built_at } : { ready: false },
     routing: await router.status(),
     modes: Object.keys(MODES),
@@ -173,6 +176,47 @@ app.get('/api/nearby', (req, res) => {
   if (!search.ready) return res.status(503).json({ error: 'Search index not loaded yet' });
   const radius = num(req.query.radius, 100, 50000) || 3000;
   res.json({ category, radius_m: radius, results: search.nearby(p[0], p[1], category, { radius, limit: num(req.query.limit, 1, 100) || 25 }) });
+});
+
+// ---------- public transport routes ----------
+app.get('/transit.json', (req, res) => {
+  if (!transit.ready) return res.status(503).json({ error: 'Transit routes not loaded' });
+  res.set('cache-control', 'public, max-age=3600');
+  res.json(transit.tilejson(baseUrl(req)));
+});
+
+app.get('/transit/:z/:x/:y.pbf', (req, res) => {
+  const z = Number(req.params.z), x = Number(req.params.x), y = Number(req.params.y);
+  if (![z, x, y].every(Number.isInteger)) return res.sendStatus(400);
+  const data = transit.tile(z, x, y);
+  res.set({ 'cache-control': 'public, max-age=86400', vary: 'accept-encoding' });
+  if (!data) return res.sendStatus(204);
+  res.set('content-type', 'application/x-protobuf');
+  if (/\bgzip\b/.test(req.get('accept-encoding') || '')) {
+    res.set('content-encoding', 'gzip');
+    return res.send(Buffer.from(data));
+  }
+  res.send(zlib.gunzipSync(Buffer.from(data)));
+});
+
+app.get('/api/transit/near', (req, res) => {
+  const p = lonLat(req.query.lon, req.query.lat);
+  if (!p) return bad(res, 'lon and lat required');
+  if (!transit.ready) return res.status(503).json({ error: 'Transit routes not loaded' });
+  const radius = num(req.query.radius, 5, 500) || 40;
+  res.json({ radius_m: radius, routes: transit.near(p[0], p[1], { radius, limit: num(req.query.limit, 1, 200) || 80 }) });
+});
+
+app.get('/api/transit/route/:id', (req, res) => {
+  const r = transit.ready && /^\d+$/.test(req.params.id) && transit.route(Number(req.params.id));
+  r ? res.json(r) : res.status(404).json({ error: 'Route not found' });
+});
+
+app.get('/api/transit/search', (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (q.length < 2) return bad(res, 'q must be at least 2 characters');
+  if (!transit.ready) return res.status(503).json({ error: 'Transit routes not loaded' });
+  res.json({ query: q, routes: transit.search(q.slice(0, 80), num(req.query.limit, 1, 50) || 20) });
 });
 
 app.get('/api/place/:id', (req, res) => {
@@ -228,7 +272,7 @@ app.post('/api/snap', wrap(async (req, res) => {
 app.get('/healthz', (req, res) => res.json({ ok: true, tiles: tiles.ready, search: search.ready }));
 app.get('/config.json', (req, res) => res.json({
   brand: config.brand, center: config.defaultCenter, zoom: config.defaultZoom, bounds: config.bounds,
-  routing: router.enabled, traffic: config.traffic, terrain: config.terrain, mapillary: config.mapillaryToken || null, categories: Object.entries(QUICK_CATEGORIES).map(([id, c]) => ({ id, label: c.label })), modes: Object.keys(MODES),
+  routing: router.enabled, traffic: config.traffic, terrain: config.terrain, transit: transit.ready ? transit.info : null, mapillary: config.mapillaryToken || null, categories: Object.entries(QUICK_CATEGORIES).map(([id, c]) => ({ id, label: c.label })), modes: Object.keys(MODES),
 }));
 app.use('/vendor/mapillary', express.static(path.join(path.dirname(fileURLToPath(import.meta.resolve('mapillary-js/package.json'))), 'dist'), { maxAge: '7d' }));
 app.use('/vendor/maplibre', express.static(path.join(path.dirname(fileURLToPath(import.meta.resolve('maplibre-gl/package.json'))), 'dist'), { maxAge: '7d' }));
@@ -244,7 +288,8 @@ app.use((err, req, res, _next) => {
 async function loadData() {
   const t = await tiles.open().catch((e) => (console.error('Tiles:', e.message), false));
   const s = (() => { try { return search.open(); } catch (e) { console.error('Search:', e.message); return false; } })();
-  console.log(`Data in ${config.dataDir}: tiles ${t ? 'ready' : 'MISSING'}, search ${s ? `ready (${search.meta.places} places)` : 'MISSING'}`);
+  const tr = (() => { try { return transit.open(); } catch (e) { console.error('Transit:', e.message); return false; } })();
+  console.log(`Data in ${config.dataDir}: tiles ${t ? 'ready' : 'MISSING'}, search ${s ? `ready (${search.meta.places} places)` : 'MISSING'}, transit ${tr ? `ready (${transit.meta.routes} routes)` : 'not present'}`);
 }
 
 app.listen(config.port, () => console.log(`${config.brand} listening on :${config.port}${router.enabled ? ` · routing ${config.valhallaUrl}` : ' · routing off'}`));

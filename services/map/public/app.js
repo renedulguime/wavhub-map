@@ -49,6 +49,8 @@ const state = {
   terrain: !!cfg.terrain && (params.get('terrain') === '1' || saved('terrain', '0') === '1'),
   svCoverage: !!cfg.mapillary && saved('svCoverage', '0') === '1',
   svOpen: false,
+  routesOn: !!cfg.transit && (params.get('routes') === '1' || params.has('route') || saved('ptRoutes', '0') === '1'),
+  routesAt: null, // where the user last asked "which routes pass here?"
   transit: params.get('transit') === '1' || saved('transit', '0') === '1',
   biking: params.get('biking') === '1' || saved('biking', '0') === '1',
   nav: null, // active turn-by-turn session
@@ -94,6 +96,7 @@ const overlays = {
   iso: { type: 'FeatureCollection', features: [] },
   measure: { type: 'FeatureCollection', features: [] },
   nearby: { type: 'FeatureCollection', features: [] },
+  ptroute: { type: 'FeatureCollection', features: [] }, // the selected jeepney / bus route and its stops
 };
 function addOverlays() {
   for (const [id, data] of Object.entries(overlays)) {
@@ -105,6 +108,12 @@ function addOverlays() {
   add({ id: 'route-alt', type: 'line', source: 'route', filter: ['!=', ['get', 'active'], true], layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#8fa8cc', 'line-width': 6, 'line-opacity': 0.85 } });
   add({ id: 'route-case', type: 'line', source: 'route', filter: ['==', ['get', 'active'], true], layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#0a4fc4', 'line-width': 9 } });
   add({ id: 'route-line', type: 'line', source: 'route', filter: ['==', ['get', 'active'], true], layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#1f7bff', 'line-width': 6 } });
+  const isLine = ['!=', ['geometry-type'], 'Point'];
+  const isPoint = ['==', ['geometry-type'], 'Point'];
+  add({ id: 'ptroute-case', type: 'line', source: 'ptroute', filter: isLine, layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 9 } });
+  add({ id: 'ptroute-line', type: 'line', source: 'ptroute', filter: isLine, layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': ['get', 'colour'], 'line-width': 5 } });
+  add({ id: 'ptroute-stop', type: 'circle', source: 'ptroute', filter: isPoint, minzoom: 11, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 2.5, 16, 6], 'circle-color': '#ffffff', 'circle-stroke-color': ['get', 'colour'], 'circle-stroke-width': 2 } });
+  add({ id: 'ptroute-stop-label', type: 'symbol', source: 'ptroute', filter: isPoint, minzoom: 14.5, layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 11, 'text-offset': [0, 1], 'text-anchor': 'top', 'text-optional': true }, paint: { 'text-color': '#1b1f24', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 } });
   add({ id: 'measure-line', type: 'line', source: 'measure', paint: { 'line-color': '#e0464a', 'line-width': 2.5, 'line-dasharray': [2, 1] } });
   add({ id: 'measure-pt', type: 'circle', source: 'measure', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#e0464a', 'circle-stroke-width': 2 } });
   add({ id: 'nearby-pt', type: 'circle', source: 'nearby', paint: { 'circle-radius': 7, 'circle-color': '#0f6fff', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
@@ -181,6 +190,112 @@ function applyThematic() {
   }
 }
 map.on('style.load', applyThematic);
+
+// ---------------- jeepney and bus routes ----------------
+// The network comes from WAVHub's own route tiles (built from OpenStreetMap route relations).
+const PT_COLORS = { jeepney: '#e8590c', bus: '#1971c2', uv: '#7048e8', p2p: '#0c8599', rail: '#c2255c', ferry: '#1098ad' };
+const PT_LABELS = { jeepney: 'Jeepney', bus: 'Bus', uv: 'UV Express', p2p: 'P2P bus', rail: 'Train', ferry: 'Ferry' };
+const PT_ICONS = { jeepney: '🚙', bus: '🚌', uv: '🚐', p2p: '🚍', rail: '🚆', ferry: '⛴️' };
+function applyRoutes() {
+  for (const id of ['pt-case', 'pt-line']) if (map.getLayer(id)) map.removeLayer(id);
+  if (map.getSource('pt')) map.removeSource('pt');
+  $('#pt-legend').classList.toggle('hidden', !(state.routesOn && cfg.transit));
+  if (!state.routesOn || !cfg.transit) return;
+  map.addSource('pt', { type: 'vector', url: '/transit.json' });
+  const firstLabel = map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'wavhub')?.id;
+  // busier corridors (more routes on the same road) are drawn thicker
+  const width = (lo, hi, base, per, max) => ['interpolate', ['linear'], ['zoom'], 7, lo, 11, hi, 16, ['min', max, ['+', base, ['*', per, ['get', 'n']]]]];
+  map.addLayer({ id: 'pt-case', type: 'line', source: 'pt', 'source-layer': 'routes', minzoom: 11, layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': '#ffffff', 'line-opacity': 0.8, 'line-width': width(1.5, 3, 4.5, 0.45, 13) } }, firstLabel);
+  map.addLayer({ id: 'pt-line', type: 'line', source: 'pt', 'source-layer': 'routes', layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: {
+      'line-color': ['match', ['get', 'k'], ...Object.entries(PT_COLORS).flat(), '#6b7280'],
+      'line-opacity': 0.85, 'line-width': width(0.8, 1.8, 2.5, 0.4, 10),
+    } }, firstLabel);
+}
+map.on('style.load', applyRoutes);
+map.on('click', 'pt-line', (e) => showRoutesAt(e.lngLat.lng, e.lngLat.lat));
+map.on('mouseenter', 'pt-line', () => { if (!state.measuring) map.getCanvas().style.cursor = 'pointer'; });
+map.on('mouseleave', 'pt-line', () => { if (!state.measuring) map.getCanvas().style.cursor = ''; });
+
+const routeItem = (r) => ({
+  ...r, route: true, tag: PT_ICONS[r.kind] || '🚌',
+  name: [r.ref, r.name].filter(Boolean).join(' · ') || `${PT_LABELS[r.kind] || 'Route'} ${r.id}`,
+  category: null,
+  address: [PT_LABELS[r.kind], r.from && r.to ? `${r.from} → ${r.to}` : null, r.operator].filter(Boolean).join(' · '),
+});
+function showSearchView() {
+  $('#view-route').classList.add('hidden');
+  $('#view-search').classList.remove('hidden');
+  $('#panel').classList.remove('collapsed');
+}
+/** List every route that passes the clicked point. */
+async function showRoutesAt(lon, lat, keepRadius) {
+  if (!cfg.transit) return;
+  // how far from the click we still count a road as "here": about 12 screen pixels
+  const metersPerPixel = (40075016.7 * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** map.getZoom());
+  // coming back from a route (the map has zoomed out to fit it) keeps the radius of the original click
+  const radius = keepRadius || Math.round(Math.max(20, Math.min(300, metersPerPixel * 12)));
+  try {
+    const { routes } = await api(`/api/transit/near?lon=${lon.toFixed(6)}&lat=${lat.toFixed(6)}&radius=${radius}`);
+    showSearchView();
+    clearNearby();
+    $('#place').classList.add('hidden');
+    state.routesAt = { lon, lat, radius };
+    if (!routes.length) {
+      resultsEl.replaceChildren(el('li', { className: 'note', textContent: 'No mapped jeepney or bus route passes this spot. Routes come from OpenStreetMap, so some are not mapped yet.' }));
+      return;
+    }
+    renderResults([{ header: `${routes.length} route${routes.length > 1 ? 's' : ''} pass here` }, ...routes.map(routeItem)], resultsEl, (r) => showRoute(r.id));
+    lastResults = [];
+  } catch (e) { toast(e.message); }
+}
+function clearRoute() {
+  setOverlay('ptroute', { type: 'FeatureCollection', features: [] });
+}
+/** Draw one route with its stops and show its details. */
+async function showRoute(id) {
+  try {
+    const r = await api(`/api/transit/route/${id}`);
+    const colour = r.colour || PT_COLORS[r.kind] || '#1971c2';
+    setOverlay('ptroute', { type: 'FeatureCollection', features: [
+      { type: 'Feature', properties: { colour }, geometry: r.geometry },
+      ...r.stops.map((s, i) => ({ type: 'Feature', properties: { name: s.name || '', i, colour }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } })),
+    ] });
+    map.fitBounds([[r.bounds[0], r.bounds[1]], [r.bounds[2], r.bounds[3]]], { padding: { top: 60, bottom: 60, left: innerWidth > 640 ? 420 : 40, right: 60 }, maxZoom: 16 });
+    showSearchView();
+    resultsEl.replaceChildren();
+    placeMarker?.remove();
+    const rows = [
+      ['Operator', r.operator], ['Network', r.network], ['Via', r.via],
+      ['Every', r.interval ? `${r.interval}${/^\d+$/.test(r.interval) ? ' min' : ''}` : null],
+      ['Fare', r.fee && r.fee !== 'yes' ? r.fee : null], ['Hours', r.hours],
+      ['Length', r.length_km ? `${r.length_km} km` : null], ['Stops', r.stops.length || null],
+    ].filter(([, v]) => v);
+    const named = r.stops.filter((s) => s.name);
+    const box = $('#place');
+    box.dataset.key = `route:${r.id}`;
+    box.innerHTML = `
+      <div class="pt-chip"><i style="background:${esc(colour)}"></i>${esc(PT_LABELS[r.kind] || 'Route')}${r.ref ? ` · ${esc(r.ref)}` : ''}</div>
+      <h2>${esc(r.name || r.ref || `Route ${r.id}`)}</h2>
+      ${r.from || r.to ? `<div class="route-ends">${esc(r.from || '?')} → ${esc(r.to || '?')}</div>` : ''}
+      <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+      <div class="actions">
+        ${state.routesAt ? '<button class="btn primary" data-a="back">← Routes here</button>' : ''}
+        <button class="btn" data-a="clear">Clear</button>
+        <button class="btn" data-a="share">Share</button>
+        <a class="btn" href="${esc(r.osm)}" target="_blank" rel="noopener">OSM</a>
+      </div>
+      ${named.length ? `<ol class="stops-list">${named.map((s) => `<li data-lon="${s.lon}" data-lat="${s.lat}">${esc(s.name)}</li>`).join('')}</ol>` : ''}`;
+    box.classList.remove('hidden');
+    q.value = '';
+    const back = box.querySelector('[data-a=back]');
+    if (back) back.onclick = () => { clearRoute(); showRoutesAt(state.routesAt.lon, state.routesAt.lat, state.routesAt.radius); };
+    box.querySelector('[data-a=clear]').onclick = () => { clearRoute(); box.classList.add('hidden'); };
+    box.querySelector('[data-a=share]').onclick = () => share(`${location.origin}/?route=${r.id}`, r.name || 'Route');
+    box.querySelectorAll('.stops-list li').forEach((li) => { li.onclick = () => map.flyTo({ center: [Number(li.dataset.lon), Number(li.dataset.lat)], zoom: 17 }); });
+  } catch (e) { toast(e.message); }
+}
 
 // ---------------- terrain (hillshade + 3D) ----------------
 // Elevation tiles are fetched by the browser straight from the terrain provider.
@@ -305,11 +420,21 @@ const runSearch = debounce(async () => {
   }
   if (text.length < 2) { resultsEl.replaceChildren(); return; }
   try {
-    const { results } = await api(`/api/search?q=${encodeURIComponent(text)}&limit=8${focusParams()}`);
+    // places, plus jeepney / bus routes whose number, name, end points or operator match
+    const [{ results }, routeHits] = await Promise.all([
+      api(`/api/search?q=${encodeURIComponent(text)}&limit=8${focusParams()}`),
+      cfg.transit ? api(`/api/transit/search?q=${encodeURIComponent(text)}&limit=5`).then((r) => r.routes).catch(() => []) : [],
+    ]);
     if (q.value.trim() !== text) return;
     lastResults = results;
-    renderResults(results);
-    if (!results.length) resultsEl.replaceChildren(el('li', { className: 'note', textContent: 'No results. Try a street, barangay or city name.' }));
+    const items = routeHits.length ? [...results, { header: 'Routes' }, ...routeHits.map(routeItem)] : results;
+    renderResults(items, resultsEl, (r) => {
+      if (!r.route) return showPlace(r);
+      state.routesAt = null;
+      if (!state.routesOn) { state.routesOn = true; $('#opt-routes').checked = true; save('ptRoutes', '1'); applyRoutes(); }
+      showRoute(r.id);
+    });
+    if (!items.length) resultsEl.replaceChildren(el('li', { className: 'note', textContent: 'No results. Try a street, barangay or city name.' }));
   } catch (e) { toast(e.message); }
 }, 180);
 q.addEventListener('input', () => { $('#place').classList.add('hidden'); runSearch(); });
@@ -325,6 +450,8 @@ q.addEventListener('focus', () => {
 function showPlace(p) {
   resultsEl.replaceChildren();
   clearNearby();
+  clearRoute();
+  state.routesAt = null;
   addRecent(p);
   q.value = p.name;
   placeMarker?.remove();
@@ -935,6 +1062,7 @@ function openCtx(e) {
   item('Directions from here', async () => openDirections({ ...at, label: await labelFor(lng, lat) }, null));
   item('Directions to here', async () => openDirections(null, { ...at, label: await labelFor(lng, lat) }));
   item('Reachable area from here', () => isochrone(at));
+  if (cfg.transit) item('Jeep & bus routes here', () => showRoutesAt(lng, lat));
   if (cfg.mapillary) item('Street view here', () => openStreetView(lng, lat));
   item('Measure distance from here', () => { startMeasure(); addMeasurePoint([lng, lat]); });
   item('Copy coordinates', () => copy(`${lat.toFixed(6)}, ${lng.toFixed(6)}`));
@@ -960,6 +1088,8 @@ map.on('click', async (e) => {
   if (state.measuring) return addMeasurePoint(e.lngLat.toArray());
   // a click on a street-view coverage line opens the photo viewer (handled above), nothing else
   if (map.getLayer('sv-seq') && map.queryRenderedFeatures(e.point, { layers: ['sv-seq'] }).length) return;
+  // likewise a click on the jeepney / bus network lists the routes there (handled above)
+  if (map.getLayer('pt-line') && $('#view-route').classList.contains('hidden') && map.queryRenderedFeatures(e.point, { layers: ['pt-line'] }).length) return;
   if (!$('#view-route').classList.contains('hidden')) {
     const i = state.stops.findIndex((s) => !s);
     if (i === -1) return;
@@ -1039,6 +1169,25 @@ for (const key of ['transit', 'biking']) {
     save(key, state[key] ? '1' : '0');
     applyThematic();
   };
+}
+if (cfg.transit) {
+  $('#opt-routes-row').classList.remove('hidden');
+  $('#opt-routes').checked = state.routesOn;
+  const counts = cfg.transit.counts || {};
+  $('#pt-legend').replaceChildren(...Object.keys(PT_COLORS).filter((k) => counts[k]).map((k) => {
+    const s = el('span', { title: `${counts[k]} routes` });
+    s.append(el('i', { style: `background:${PT_COLORS[k]}` }), PT_LABELS[k]);
+    return s;
+  }));
+  $('#opt-routes').onchange = (e) => {
+    state.routesOn = e.target.checked;
+    save('ptRoutes', state.routesOn ? '1' : '0');
+    applyRoutes();
+    if (state.routesOn) toast('Click any coloured line to see the routes that pass there.', 4500);
+    else clearRoute();
+  };
+  // a shared link to one route: /?route=<id>
+  if (/^\d+$/.test(params.get('route') || '')) map.once('load', () => showRoute(params.get('route')));
 }
 if (cfg.terrain) {
   $('#opt-terrain-row').classList.remove('hidden');

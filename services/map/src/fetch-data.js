@@ -7,7 +7,8 @@ import { Readable } from 'node:stream';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const FILES = ['ph.pmtiles', 'search.db', 'fonts.tar.gz'];
+const FILES = ['ph.pmtiles', 'search.db', 'fonts.tar.gz', 'transit.db'];
+const OPTIONAL = new Set(['transit.db']); // not every data release has these
 
 async function fetchTo(url, dest) {
   const res = await fetch(url, { redirect: 'follow', headers: { 'user-agent': 'wavhub-map/1.0' } });
@@ -30,7 +31,13 @@ export async function ensureData({ dataDir, dataBaseUrl }, { force = false } = {
   for (const f of missing) {
     const dest = path.join(dataDir, f);
     console.log(`Downloading ${base}/${f}`);
-    await fetchTo(`${base}/${f}`, dest);
+    try {
+      await fetchTo(`${base}/${f}`, dest);
+    } catch (e) {
+      if (!OPTIONAL.has(f)) throw e;
+      console.warn(`Optional data file ${f} not available (${e.message}) - continuing without it`);
+      continue;
+    }
     if (f === 'fonts.tar.gz') {
       execFileSync('tar', ['-xzf', dest, '-C', dataDir]);
       fs.rmSync(dest);
