@@ -26,6 +26,14 @@ copied and self-hosted, so this layer depends on Esri's service and terms of use
 create an ArcGIS Location Platform account and switch to its keyed basemap URL via
 `SATELLITE_TILE_URL`. A fully open but low-resolution (10 m) alternative is Sentinel-2 cloudless.
 
+## Other third-party sources loaded by the browser
+
+| What | Source | Terms |
+| --- | --- | --- |
+| Terrain (hillshade, 3D) | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) on the AWS Open Data registry; for the Philippines the elevation comes from SRTM (USGS, public domain) | Attribution required ("Mapzen", data sources) |
+| Place photos and descriptions | Wikipedia REST API, Wikidata, Wikimedia Commons, found through the `wikipedia` / `wikidata` / `wikimedia_commons` tags in OSM (about 16,000 places in the Philippines) | Free licences; each photo links to its source page for credit |
+| Street view | [Mapillary](https://www.mapillary.com/) street-level photos (CC BY-SA), needs a free client token in `MAPILLARY_TOKEN` | Attribution "© Mapillary"; coverage depends on community uploads |
+
 ## Software (all open source, self-hosted)
 
 | Part | Project | Licence |

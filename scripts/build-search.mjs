@@ -65,7 +65,9 @@ const insRaw = db.prepare(`INSERT INTO raw (${PLACE_COLS}, f_names, f_address, f
   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
 const insMeta = db.prepare('INSERT OR REPLACE INTO meta VALUES (?,?)');
 
-const KEEP_EXTRA = ['phone', 'contact:phone', 'website', 'contact:website', 'opening_hours', 'email', 'brand', 'operator', 'cuisine', 'wheelchair', 'level', 'addr:floor'];
+const KEEP_EXTRA = ['phone', 'contact:phone', 'website', 'contact:website', 'opening_hours', 'email', 'brand', 'operator', 'cuisine', 'wheelchair', 'level', 'addr:floor',
+  // photos and descriptions: Wikipedia / Wikidata / Wikimedia Commons links, and a street-level photo id
+  'wikidata', 'wikipedia', 'wikimedia_commons', 'image', 'mapillary'];
 const first = (...vals) => vals.find((v) => typeof v === 'string' && v.trim()) || null;
 
 let count = 0;

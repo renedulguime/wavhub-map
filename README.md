@@ -15,6 +15,7 @@ servers — no Google Maps, no Mapbox, no per-request fees.
 | Turn-by-turn navigation with voice, rerouting when off route, ETA, avoid highways, stop-order optimisation | Web app + Valhalla |
 | Transit layer (rail lines, stations, terminals), Biking layer, one-way arrows, POI icons | Own vector tiles + own sprite (`tools/sprite`) |
 | Coordinate search, saved places, recent searches, "Search this area" | Web app (saved in the browser) |
+| Terrain (hillshade + 3D), place photos and descriptions (Wikipedia / Wikimedia Commons), Street view (Mapillary) | Open elevation tiles, OSM wiki tags, Mapillary API |
 | Developer API + drop-in MapLibre style URLs for web, Android, iOS, Flutter | See `/docs` on the running server |
 
 ## How it fits together
@@ -69,6 +70,8 @@ baked into the Docker image, so no Railway volume is needed.
 | `PUBLIC_URL` | Force the public base URL used inside style JSON (normally auto-detected) |
 | `SATELLITE_TILE_URL`, `SATELLITE_ATTRIBUTION`, `SATELLITE_MAXZOOM` | Imagery provider for the Satellite style (`{z}/{x}/{y}` raster tile URL). Default: Esri World Imagery |
 | `TRAFFIC_TILE_URL`, `TRAFFIC_ATTRIBUTION`, `TRAFFIC_MAXZOOM`, `TRAFFIC_TILE_SIZE`, `TRAFFIC_REFRESH_SECONDS` | Live traffic overlay: a transparent `{z}/{x}/{y}` raster tile URL from a traffic provider (with its key). When set, a **Traffic** toggle and legend appear in the map. Empty = no traffic |
+| `MAPILLARY_TOKEN` | Mapillary client access token (public by design). When set, **Street view** appears on place cards, in the right-click menu and as a coverage layer |
+| `TERRAIN_TILE_URL`, `TERRAIN_ENCODING`, `TERRAIN_MAXZOOM`, `TERRAIN_ATTRIBUTION` | Elevation tiles for the **Terrain** layer (hillshade + 3D). Default: Terrain Tiles from the AWS Open Data registry. `TERRAIN_TILE_URL=off` removes the toggle |
 | `MAP_BRAND` | Name shown in the UI (default `WAVHub Map`) |
 
 ## Run locally (Windows / macOS / Linux)

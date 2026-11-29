@@ -37,6 +37,18 @@ export const config = {
         refreshSeconds: Number(env.TRAFFIC_REFRESH_SECONDS || 120),
       }
     : null,
+  // Elevation tiles for the Terrain layer (hillshade + 3D). Default: Terrain Tiles on the AWS Open Data
+  // registry (Terrarium PNG encoding). TERRAIN_TILE_URL=off removes the Terrain toggle.
+  terrain: /^off$/i.test(env.TERRAIN_TILE_URL || '')
+    ? null
+    : {
+        url: env.TERRAIN_TILE_URL || 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png',
+        encoding: env.TERRAIN_ENCODING || 'terrarium',
+        maxzoom: Number(env.TERRAIN_MAXZOOM || 13),
+        attribution: env.TERRAIN_ATTRIBUTION || 'Terrain: Mapzen, SRTM courtesy of USGS',
+      },
+  // Street View: Mapillary client access token (public by design, starts with "MLY|"). Empty = no Street View.
+  mapillaryToken: env.MAPILLARY_TOKEN || '',
   // Default view: whole Philippines
   defaultCenter: [122.0, 12.3],
   defaultZoom: 5.4,

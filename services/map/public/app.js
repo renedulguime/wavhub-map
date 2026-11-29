@@ -46,6 +46,9 @@ const state = {
   buildings3d: saved('3d', '0') === '1',
   mode: saved('mode', 'car'),
   traffic: !!cfg.traffic && (params.get('traffic') === '1' || saved('traffic', '0') === '1'),
+  terrain: !!cfg.terrain && (params.get('terrain') === '1' || saved('terrain', '0') === '1'),
+  svCoverage: !!cfg.mapillary && saved('svCoverage', '0') === '1',
+  svOpen: false,
   transit: params.get('transit') === '1' || saved('transit', '0') === '1',
   biking: params.get('biking') === '1' || saved('biking', '0') === '1',
   nav: null, // active turn-by-turn session
@@ -178,6 +181,32 @@ function applyThematic() {
   }
 }
 map.on('style.load', applyThematic);
+
+// ---------------- terrain (hillshade + 3D) ----------------
+// Elevation tiles are fetched by the browser straight from the terrain provider.
+function applyTerrain() {
+  if (map.getTerrain?.()) map.setTerrain(null);
+  if (map.getLayer('hillshade')) map.removeLayer('hillshade');
+  for (const id of ['dem', 'dem3d']) if (map.getSource(id)) map.removeSource(id);
+  if (!state.terrain || !cfg.terrain) return;
+  const dem = { type: 'raster-dem', tiles: [cfg.terrain.url], tileSize: 256, maxzoom: cfg.terrain.maxzoom || 13, encoding: cfg.terrain.encoding || 'terrarium', attribution: cfg.terrain.attribution };
+  map.addSource('dem', dem);
+  map.addSource('dem3d', { ...dem }); // MapLibre wants separate sources for shading and for 3D
+  const dark = ['dark', 'satellite'].includes(state.theme);
+  // shade the land but keep water, roads and labels on top
+  const before = map.getLayer('water') ? 'water' : map.getStyle().layers.find((l) => l.type === 'line' && l.source === 'wavhub')?.id;
+  map.addLayer({
+    id: 'hillshade', type: 'hillshade', source: 'dem',
+    paint: {
+      'hillshade-exaggeration': state.theme === 'satellite' ? 0.3 : 0.5,
+      'hillshade-shadow-color': dark ? '#000000' : '#4a4337',
+      'hillshade-highlight-color': dark ? '#5d6470' : '#ffffff',
+      'hillshade-accent-color': dark ? '#101216' : '#6b6456',
+    },
+  }, before);
+  map.setTerrain({ source: 'dem3d', exaggeration: 1.4 });
+}
+map.on('style.load', applyTerrain);
 
 function setStyle() {
   save('theme', state.theme); save('lang', state.lang); save('3d', state.buildings3d ? '1' : '0');
@@ -316,16 +345,20 @@ function showPlace(p) {
     ['ZIP', p.postcode],
   ].filter(([, v]) => v);
   const box = $('#place');
+  box.dataset.key = placeKey(p);
   box.innerHTML = `
+    <div class="media" id="place-media"></div>
     <div class="cat">${esc(prettyCat(p.category) || p.type || '')}</div>
     <h2>${esc(p.name)}</h2>
     <div class="addr">${esc(p.address || '')}</div>
+    <p class="about hidden" id="place-about"></p>
     <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${k === 'Website' ? `<a href="${esc(/^https?:/.test(v) ? v : `https://${v}`)}" target="_blank" rel="noopener">${esc(v)}</a>` : esc(v)}</dd>`).join('')}
       <dt>Coords</dt><dd>${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}</dd></dl>
     <div class="actions">
       <button class="btn primary" data-a="to">Directions</button>
       <button class="btn" data-a="from">Start here</button>
       <button class="btn${isSaved(p) ? ' saved' : ''}" data-a="save">${isSaved(p) ? '★ Saved' : '☆ Save'}</button>
+      ${cfg.mapillary ? '<button class="btn" data-a="sv">Street view</button>' : ''}
       <button class="btn" data-a="iso">Reachable area</button>
       <button class="btn" data-a="copy">Copy coords</button>
       <button class="btn" data-a="share">Share</button>
@@ -344,6 +377,134 @@ function showPlace(p) {
   };
   box.querySelector('[data-a=copy]').onclick = () => copy(`${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}`);
   box.querySelector('[data-a=share]').onclick = () => share(`${location.origin}/?#map=17/${p.lat.toFixed(5)}/${p.lon.toFixed(5)}`, p.name);
+  const sv = box.querySelector('[data-a=sv]');
+  if (sv) sv.onclick = () => openStreetView(p.lon, p.lat, /^\d{6,}$/.test(d.mapillary || '') ? d.mapillary : null);
+  loadPlaceMedia(p);
+}
+
+// ---------------- place photo and description ----------------
+// From the place's Wikipedia / Wikidata / Wikimedia Commons links in OpenStreetMap. Most small shops
+// have none; landmarks, churches, malls, schools and government buildings often do.
+const commonsImage = (file) => `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(file.replaceAll(' ', '_'))}?width=640`;
+const commonsPage = (file) => `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(file.replaceAll(' ', '_'))}`;
+async function loadPlaceMedia(p) {
+  const d = p.details || {};
+  if (!d.wikipedia && !d.wikidata && !d.wikimedia_commons && !d.image) return;
+  const key = placeKey(p);
+  let img = null, source = null, text = null, article = null;
+  const getJson = (url) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const wiki = /^([a-z-]{2,12}):(.+)$/.exec(d.wikipedia || '');
+  if (wiki) {
+    const s = await getJson(`https://${wiki[1]}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wiki[2].replaceAll(' ', '_'))}`);
+    if (s) { img = s.thumbnail?.source || null; text = s.extract || null; article = s.content_urls?.desktop?.page || null; source = article; }
+  }
+  if (!img && /^File:.+/i.test(d.wikimedia_commons || '')) {
+    const file = d.wikimedia_commons.slice(5);
+    img = commonsImage(file); source = commonsPage(file);
+  }
+  if (!img && /^Q\d+$/.test(d.wikidata || '')) {
+    const j = await getJson(`https://www.wikidata.org/w/api.php?action=wbgetclaims&entity=${d.wikidata}&property=P18&format=json&origin=*`);
+    const file = j?.claims?.P18?.[0]?.mainsnak?.datavalue?.value;
+    if (file) { img = commonsImage(file); source = commonsPage(file); }
+  }
+  if (!img && /^https:\/\/[^\s"'<>]+\.(jpe?g|png|webp)$/i.test(d.image || '')) { img = d.image; source = d.image; }
+
+  const box = $('#place');
+  if (box.dataset.key !== key || box.classList.contains('hidden')) return; // the user moved on to another place
+  if (img) {
+    const image = el('img', { src: img, alt: `Photo of ${p.name}`, referrerPolicy: 'no-referrer' });
+    const media = $('#place-media');
+    image.onerror = () => media.replaceChildren();
+    const credit = el('a', { className: 'credit', href: source, target: '_blank', rel: 'noopener', textContent: /wikipedia|wikimedia/.test(source) ? 'Photo: Wikimedia Commons' : 'Photo source' });
+    media.replaceChildren(image, credit);
+  }
+  if (text) {
+    const about = $('#place-about');
+    about.textContent = text.length > 260 ? `${text.slice(0, 257).replace(/\s+\S*$/, '')}… ` : `${text} `;
+    if (article) about.append(el('a', { href: article, target: '_blank', rel: 'noopener', textContent: 'Wikipedia' }));
+    about.classList.remove('hidden');
+  }
+}
+
+// ---------------- street view (Mapillary street-level photos) ----------------
+let streetView = null; // { viewer, marker }
+async function nearestStreetImage(lon, lat) {
+  for (const d of [0.0006, 0.002, 0.006]) { // ~65 m, ~220 m, ~660 m
+    const url = `https://graph.mapillary.com/images?access_token=${encodeURIComponent(cfg.mapillary)}&fields=id,geometry&bbox=${lon - d},${lat - d},${lon + d},${lat + d}&limit=50`;
+    const j = await fetch(url).then((r) => r.json());
+    if (j.error) throw new Error(j.error.message || 'Mapillary error');
+    const best = (j.data || [])
+      .filter((i) => i.geometry?.coordinates)
+      .map((i) => ({ id: i.id, m: metersBetween([lon, lat], i.geometry.coordinates) }))
+      .sort((a, b) => a.m - b.m)[0];
+    if (best) return best.id;
+  }
+  return null;
+}
+async function openStreetView(lon, lat, imageId) {
+  if (!cfg.mapillary) return;
+  try {
+    const id = imageId || await nearestStreetImage(lon, lat);
+    if (!id) return toast('No street-level photos near this spot yet.', 3500);
+    $('#sv').classList.remove('hidden');
+    $('#sv-info').textContent = 'Loading street view…';
+    if (!streetView) {
+      if (!$('#mly-css')) document.head.append(el('link', { id: 'mly-css', rel: 'stylesheet', href: '/vendor/mapillary/mapillary.css' }));
+      const { Viewer } = await import('/vendor/mapillary/mapillary.module.js');
+      const viewer = new Viewer({ accessToken: cfg.mapillary, container: 'sv-view', imageId: String(id), component: { cover: false } });
+      const marker = new maplibregl.Marker({ element: el('div', { className: 'wavhub-sv-dot' }) }).setLngLat([lon, lat]).addTo(map);
+      viewer.on('image', (e) => {
+        const at = e.image?.lngLat;
+        if (!at) return;
+        marker.setLngLat([at.lng, at.lat]);
+        if (!map.getBounds().contains([at.lng, at.lat])) map.easeTo({ center: [at.lng, at.lat] });
+        const when = e.image.capturedAt ? new Date(e.image.capturedAt).toLocaleDateString([], { year: 'numeric', month: 'short' }) : '';
+        $('#sv-info').textContent = `Street-level photo${when ? ` · ${when}` : ''} · © Mapillary contributors`;
+      });
+      streetView = { viewer, marker };
+    } else {
+      streetView.marker.setLngLat([lon, lat]).addTo(map);
+      streetView.viewer.resize();
+      await streetView.viewer.moveTo(String(id));
+    }
+    state.svOpen = true;
+    applyStreetCoverage();
+  } catch (e) {
+    $('#sv').classList.add('hidden');
+    toast(`Street view could not load: ${e.message}`, 4000);
+  }
+}
+function closeStreetView() {
+  $('#sv').classList.add('hidden');
+  streetView?.marker.remove();
+  state.svOpen = false;
+  applyStreetCoverage();
+}
+$('#sv-close').onclick = closeStreetView;
+
+/** Green lines where street-level photos exist; shown while street view is open or when switched on. */
+function applyStreetCoverage() {
+  for (const id of ['sv-img', 'sv-seq']) if (map.getLayer(id)) map.removeLayer(id);
+  if (map.getSource('mly')) map.removeSource('mly');
+  if (!cfg.mapillary || !(state.svCoverage || state.svOpen)) return;
+  map.addSource('mly', {
+    type: 'vector', minzoom: 6, maxzoom: 14, attribution: '© <a href="https://www.mapillary.com/">Mapillary</a>',
+    tiles: [`https://tiles.mapillary.com/maps/vtp/mly1_public/2/{z}/{x}/{y}?access_token=${encodeURIComponent(cfg.mapillary)}`],
+  });
+  const firstLabel = map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'wavhub')?.id;
+  map.addLayer({ id: 'sv-seq', type: 'line', source: 'mly', 'source-layer': 'sequence', layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': '#05cb63', 'line-opacity': 0.75, 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1, 14, 2.5, 18, 5] } }, firstLabel);
+  map.addLayer({ id: 'sv-img', type: 'circle', source: 'mly', 'source-layer': 'image', minzoom: 16,
+    paint: { 'circle-radius': 3.5, 'circle-color': '#05cb63', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1 } }, firstLabel);
+}
+map.on('style.load', applyStreetCoverage);
+for (const layer of ['sv-seq', 'sv-img']) {
+  map.on('click', layer, (e) => {
+    const f = e.features[0];
+    openStreetView(e.lngLat.lng, e.lngLat.lat, layer === 'sv-img' ? f.properties.id : null);
+  });
+  map.on('mouseenter', layer, () => { map.getCanvas().style.cursor = 'pointer'; });
+  map.on('mouseleave', layer, () => { map.getCanvas().style.cursor = ''; });
 }
 
 // ---------------- nearby categories ----------------
@@ -746,6 +907,7 @@ $('#nav-mute').onclick = () => {
 // dragging the map during navigation stops the camera from snapping back until "Re-centre"
 map.on('dragstart', () => { if (state.nav) state.nav.follow = false; });
 // lets a GPS trace be replayed without moving (used for testing): __wavhubNav.start(), __wavhubNav.feed(lon, lat)
+window.__wavhubMap = map; // for debugging from the browser console
 window.__wavhubNav = { start: () => startNav({ simulate: true }), feed: onNavPosition, stop: stopNav, get state() { return state.nav; } };
 
 // ---------------- isochrone ----------------
@@ -779,6 +941,7 @@ function openCtx(e) {
   item('Directions from here', async () => openDirections({ ...at, label: await labelFor(lng, lat) }, null));
   item('Directions to here', async () => openDirections(null, { ...at, label: await labelFor(lng, lat) }));
   item('Reachable area from here', () => isochrone(at));
+  if (cfg.mapillary) item('Street view here', () => openStreetView(lng, lat));
   item('Measure distance from here', () => { startMeasure(); addMeasurePoint([lng, lat]); });
   item('Copy coordinates', () => copy(`${lat.toFixed(6)}, ${lng.toFixed(6)}`));
   item('Clear map', () => {
@@ -801,6 +964,9 @@ map.on('movestart', () => ctx.classList.add('hidden'));
 map.on('click', async (e) => {
   ctx.classList.add('hidden');
   if (state.measuring) return addMeasurePoint(e.lngLat.toArray());
+  // a click on a street-view coverage line opens the photo viewer (handled above), nothing else
+  const svLayers = ['sv-seq', 'sv-img'].filter((l) => map.getLayer(l));
+  if (svLayers.length && map.queryRenderedFeatures(e.point, { layers: svLayers }).length) return;
   if (!$('#view-route').classList.contains('hidden')) {
     const i = state.stops.findIndex((s) => !s);
     if (i === -1) return;
@@ -879,6 +1045,29 @@ for (const key of ['transit', 'biking']) {
     state[key] = e.target.checked;
     save(key, state[key] ? '1' : '0');
     applyThematic();
+  };
+}
+if (cfg.terrain) {
+  $('#opt-terrain-row').classList.remove('hidden');
+  $('#opt-terrain').checked = state.terrain;
+  $('#opt-terrain').onchange = (e) => {
+    state.terrain = e.target.checked;
+    save('terrain', state.terrain ? '1' : '0');
+    applyTerrain();
+    if (state.terrain && map.getPitch() < 20) {
+      map.easeTo({ pitch: 55, duration: 900 });
+      toast('Terrain on. Drag with the right mouse button (or two fingers) to tilt and rotate.', 4500);
+    } else if (!state.terrain && !state.buildings3d) map.easeTo({ pitch: 0, duration: 600 });
+  };
+}
+if (cfg.mapillary) {
+  $('#opt-sv-row').classList.remove('hidden');
+  $('#opt-sv').checked = state.svCoverage;
+  $('#opt-sv').onchange = (e) => {
+    state.svCoverage = e.target.checked;
+    save('svCoverage', state.svCoverage ? '1' : '0');
+    applyStreetCoverage();
+    if (state.svCoverage) toast('Green lines have street-level photos. Click one to look around.', 4500);
   };
 }
 if (cfg.traffic) {

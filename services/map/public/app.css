@@ -170,3 +170,20 @@ body.embed .traffic-legend { bottom: 30px; }
 body.navigating .panel, body.navigating .tools, body.navigating .search-area { display: none; }
 .wavhub-nav-dot { width: 22px; height: 22px; border-radius: 50%; background: #1f7bff; border: 4px solid #fff;
   box-shadow: 0 0 0 6px rgba(31,123,255,.25), 0 2px 6px rgba(0,0,0,.4); }
+
+/* place photo + description */
+.place .media { margin: -10px -10px 8px; border-radius: 10px 10px 0 0; overflow: hidden; }
+.place .media:empty { display: none; }
+.place .media img { display: block; width: 100%; max-height: 190px; object-fit: cover; background: var(--line); }
+.place .media .credit { display: block; padding: 2px 8px; font-size: 11px; color: var(--fg-2); text-align: right; }
+.place .about { color: var(--fg-2); font-size: 13px; margin: 0 0 8px; }
+.place .about a, .place .media a { color: var(--accent); text-decoration: none; }
+
+/* street view */
+.sv { position: absolute; right: 12px; bottom: 34px; width: min(46vw, 640px); height: min(48vh, 420px); z-index: 7;
+  background: #000; border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); display: flex; flex-direction: column; }
+.sv-view { flex: 1; min-height: 0; position: relative; }
+.sv-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 8px; background: var(--bg); color: var(--fg-2); font-size: 12px; }
+.sv-bar .btn { padding: 3px 9px; }
+.wavhub-sv-dot { width: 20px; height: 20px; border-radius: 50%; background: #05cb63; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,.45); }
+@media (max-width: 640px) { .sv { left: 0; right: 0; top: 0; bottom: auto; width: auto; height: 42vh; border-radius: 0 0 12px 12px; } }
