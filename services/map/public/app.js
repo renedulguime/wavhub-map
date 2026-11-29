@@ -126,12 +126,12 @@ function addOverlays() {
   add({ id: 'ptroute-stop-label', type: 'symbol', source: 'ptroute', filter: isPoint, minzoom: 14.5, layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 11, 'text-offset': [0, 1], 'text-anchor': 'top', 'text-optional': true }, paint: { 'text-color': '#1b1f24', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 } });
   // WAVHub's own places: a ringed dot (purple when staff-only) with the name always shown from zoom 12
   add({ id: 'custom-pt', type: 'circle', source: 'custom', paint: {
-    'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 3.5, 12, 6, 16, 8],
+    'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, ['case', ['get', 'bulk'], 0, 3.5], 9, ['case', ['get', 'bulk'], 0, 5], 11, ['case', ['get', 'bulk'], 3.5, 5.6], 13, 6, 16, 8],
     'circle-color': ['case', ['get', 'staff'], '#7048e8', '#0f6fff'],
-    'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 5, 1.5, 14, 3],
+    'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 5, ['case', ['get', 'bulk'], 0, 1.5], 9, ['case', ['get', 'bulk'], 0, 2], 11, ['case', ['get', 'bulk'], 1.2, 2.5], 14, 3],
   } });
   add({ id: 'custom-label', type: 'symbol', source: 'custom', minzoom: 11, layout: {
-    'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-max-width': 9, 'text-optional': true,
+    'text-field': ['step', ['zoom'], ['case', ['get', 'bulk'], '', ['get', 'name']], 14, ['get', 'name']], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-max-width': 9, 'text-optional': true,
   }, paint: { 'text-color': ['case', ['get', 'staff'], '#5f3dc4', '#0a4fc4'], 'text-halo-color': '#ffffff', 'text-halo-width': 1.8 } });
   add({ id: 'measure-line', type: 'line', source: 'measure', paint: { 'line-color': '#e0464a', 'line-width': 2.5, 'line-dasharray': [2, 1] } });
   add({ id: 'measure-pt', type: 'circle', source: 'measure', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#e0464a', 'circle-stroke-width': 2 } });
@@ -592,6 +592,8 @@ const runSearch = debounce(async () => {
     searchDots(results);
     // WAVHub's own places come first
     const ours = searchOwnPlaces(text);
+    const sameSpot = (r) => ours.some((o) => Math.abs(o.lat - r.lat) < 0.0006 && Math.abs(o.lon - r.lon) < 0.0006 && o.name.toLowerCase().includes(String(r.name).toLowerCase()));
+    for (let i = results.length - 1; i >= 0; i--) if (sameSpot(results[i])) results.splice(i, 1);
     lastResults = [...ours, ...results];
     const items = [
       ...(ours.length ? [{ header: 'WAVHub places' }, ...ours, ...(results.length ? [{ header: 'Other places' }] : [])] : []),
@@ -864,11 +866,12 @@ async function loadCustomPlaces() {
   } catch { return; }
   setOverlay('custom', {
     type: 'FeatureCollection',
-    features: customPlaces.map((c) => ({ type: 'Feature', properties: { key: c.key, name: c.name, staff: c.visibility === 'staff' }, geometry: { type: 'Point', coordinates: [c.lon, c.lat] } })),
+    features: customPlaces.map((c) => ({ type: 'Feature', properties: { key: c.key, name: c.name, staff: c.visibility === 'staff', bulk: !!c.ref }, geometry: { type: 'Point', coordinates: [c.lon, c.lat] } })),
   });
   const link = $('#staff-link');
   link.classList.remove('hidden');
   link.textContent = staffMode ? 'Staff on · lock' : 'Staff';
+  $('#import-link').classList.toggle('hidden', !staffMode);
 }
 const placesReady = loadCustomPlaces();
 
@@ -876,8 +879,11 @@ const placesReady = loadCustomPlaces();
 function searchOwnPlaces(text) {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
+  const c0 = map.getCenter();
+  const far = (c) => (c.lon - c0.lng) ** 2 + (c.lat - c0.lat) ** 2;
   return customPlaces
     .filter((c) => { const hay = `${c.name} ${c.category || ''} ${c.address || ''}`.toLowerCase(); return words.every((w) => hay.includes(w)); })
+    .sort((a, b) => far(a) - far(b))
     .slice(0, 5).map(ownPlace);
 }
 
@@ -918,6 +924,72 @@ $('#staff-link').onclick = async (e) => {
   await loadCustomPlaces();
   $('#place').classList.add('hidden');
   toast('Staff mode locked. Staff-only places are hidden again.');
+};
+
+// ---- import a list of places from a CSV file (staff) ----
+function parseCsv(text) {
+  const rows = []; let row = [], cell = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false; } else cell += ch; }
+    else if (ch === '"') quoted = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (ch !== '\r') cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((c) => c.trim()));
+}
+const IMPORT_COLS = { ref: ['ref', 'id', 'code', 'store_no'], name: ['name', 'place', 'branch'], category: ['category', 'type'], address: ['address'], phone: ['phone', 'contact', 'tel'],
+  website: ['website', 'url'], hours: ['hours', 'opening_hours'], notes: ['notes', 'remarks'], lat: ['lat', 'latitude'], lon: ['lon', 'lng', 'long', 'longitude'], visibility: ['visibility'] };
+$('#import-link').onclick = (e) => { e.preventDefault(); if (!staffMode) return staffUnlock(); $('#import-file').value = ''; $('#import-file').click(); };
+$('#import-file').onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const table = parseCsv((await file.text()).replace(/^\uFEFF/, ''));
+  const head = (table.shift() || []).map((h) => h.trim().toLowerCase());
+  const at = Object.fromEntries(Object.entries(IMPORT_COLS).map(([k, names]) => [k, head.findIndex((h) => names.includes(h))]));
+  showSearchView();
+  resultsEl.replaceChildren();
+  const box = $('#place');
+  box.dataset.key = 'import';
+  box.classList.remove('hidden');
+  const say = (html) => { box.innerHTML = html; addCardClose(box); };
+  if (at.name < 0 || at.lat < 0 || at.lon < 0) {
+    return say(`<div class="cat"><span class="own-tag">Import places</span></div><h2>This file cannot be imported</h2>
+      <p class="about">The first row must name the columns. Needed: <b>name</b>, <b>lat</b>, <b>lon</b>. Optional: ref, category, address, phone, website, hours, notes, visibility (public or staff).</p>`);
+  }
+  const places = table.map((r) => Object.fromEntries(Object.entries(at).filter(([, i]) => i >= 0).map(([k, i]) => [k, (r[i] || '').trim()])));
+  const staffOnly = places.filter((p) => p.visibility === 'staff').length;
+  say(`<div class="cat"><span class="own-tag">Import places</span></div><h2>${esc(file.name)}</h2>
+    <dl><dt>Places</dt><dd>${places.length.toLocaleString()}</dd><dt>Public</dt><dd>${(places.length - staffOnly).toLocaleString()}</dd><dt>Staff only</dt><dd>${staffOnly.toLocaleString()}</dd></dl>
+    <p class="about">${at.ref >= 0 ? 'Places already imported from this list (same <b>ref</b>) are updated, not added twice; their pins stay where they are.' : 'This file has no <b>ref</b> column, so importing it twice would add every place twice.'}</p>
+    <div class="actions"><button class="btn primary" data-a="go">Import ${places.length.toLocaleString()} places</button><button class="btn" data-a="cancel">Cancel</button></div>
+    <p class="about hidden" id="import-progress"></p>`);
+  box.querySelector('[data-a=cancel]').onclick = () => box.classList.add('hidden');
+  box.querySelector('[data-a=go]').onclick = async (ev) => {
+    ev.currentTarget.disabled = true;
+    const progress = $('#import-progress');
+    progress.classList.remove('hidden');
+    const total = { added: 0, updated: 0, rejected: [] };
+    try {
+      for (let i = 0; i < places.length; i += 250) {
+        progress.textContent = `Importing… ${Math.min(i + 250, places.length).toLocaleString()} of ${places.length.toLocaleString()}`;
+        const r = await postJson('/api/places/import', { places: places.slice(i, i + 250) });
+        total.added += r.added; total.updated += r.updated;
+        total.rejected.push(...r.rejected.map((x) => ({ ...x, row: x.row + i + 2 })));
+      }
+    } catch (err) {
+      progress.textContent = `Stopped: ${err.message}. ${total.added} added and ${total.updated} updated before that; importing the file again is safe when it has a ref column.`;
+      await loadCustomPlaces();
+      return;
+    }
+    await loadCustomPlaces();
+    say(`<div class="cat"><span class="own-tag">Import places</span></div><h2>Import finished</h2>
+      <dl><dt>Added</dt><dd>${total.added.toLocaleString()}</dd><dt>Updated</dt><dd>${total.updated.toLocaleString()}</dd><dt>Not imported</dt><dd>${total.rejected.length}</dd></dl>
+      ${total.rejected.length ? `<details class="area-kids" open><summary>Rows that were not imported</summary><ul>${total.rejected.slice(0, 50).map((x) => `<li>Row ${x.row}: ${esc(x.name || '(no name)')}<span>${esc(x.reason)}</span></li>`).join('')}</ul></details>` : ''}
+      <p class="about">Imported places show on the map from zoom 11. Staff-only ones are purple.</p>`);
+  };
 };
 
 /** The add / edit form. `existing` is one of customPlaces, or {lon, lat} for a new place. */

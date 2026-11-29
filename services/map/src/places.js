@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 
 const STAFF_COOKIE = 'wavmap_staff';
 const STAFF_DAYS = 30;
-export const PLACE_CATEGORIES = ['Office', 'Branch', 'Client site', 'Project site', 'Store', 'Warehouse', 'Service center', 'Other'];
+export const PLACE_CATEGORIES = ['Office', 'Branch', 'Client site', 'Project site', 'Store', 'Pharmacy', 'Warehouse', 'Service center', 'Other'];
 
 const clean = (s, max) => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, max);
 
@@ -24,9 +24,18 @@ export function registerPlaces(app, config, ctx) {
       added_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     );
   `);
+  // "ref" = the place's id in the list it was imported from (e.g. a store number): importing the same
+  // list again updates those places instead of adding them twice
+  if (!db.prepare('PRAGMA table_info(custom_place)').all().some((c) => c.name === 'ref')) db.exec('ALTER TABLE custom_place ADD COLUMN ref TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS custom_place_ref ON custom_place(ref) WHERE ref IS NOT NULL');
   const q = {
-    all: db.prepare('SELECT * FROM custom_place ORDER BY name COLLATE NOCASE LIMIT 5000'),
-    publicOnly: db.prepare("SELECT * FROM custom_place WHERE visibility = 'public' ORDER BY name COLLATE NOCASE LIMIT 5000"),
+    byRef: db.prepare('SELECT * FROM custom_place WHERE ref = ?'),
+    insertRef: db.prepare(`INSERT INTO custom_place (name, category, address, phone, website, hours, notes, lon, lat, visibility, added_by, created_at, updated_at, ref)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
+    // a repeated import refreshes the details but keeps the pin and the visibility staff may have corrected
+    updateRef: db.prepare('UPDATE custom_place SET name = ?, category = ?, address = ?, phone = ?, website = ?, hours = ?, notes = ?, updated_at = ? WHERE ref = ?'),
+    all: db.prepare('SELECT * FROM custom_place ORDER BY name COLLATE NOCASE LIMIT 20000'),
+    publicOnly: db.prepare("SELECT * FROM custom_place WHERE visibility = 'public' ORDER BY name COLLATE NOCASE LIMIT 20000"),
     byId: db.prepare('SELECT * FROM custom_place WHERE id = ?'),
     insert: db.prepare(`INSERT INTO custom_place (name, category, address, phone, website, hours, notes, lon, lat, visibility, added_by, created_at, updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`),
@@ -48,7 +57,7 @@ export function registerPlaces(app, config, ctx) {
   const shape = (p) => ({
     id: p.id, key: `C${p.id}`, name: p.name, category: p.category, address: p.address, phone: p.phone,
     website: p.website, hours: p.hours, notes: p.notes, lon: p.lon, lat: p.lat, visibility: p.visibility,
-    added_by: p.added_by, updated_at: p.updated_at,
+    added_by: p.added_by, updated_at: p.updated_at, ref: p.ref || undefined,
   });
 
   // ---------- staff unlock ----------
@@ -87,14 +96,20 @@ export function registerPlaces(app, config, ctx) {
 
   /** Validates the form; returns the cleaned fields or sends a 400 and returns null. */
   function readPlace(req, res) {
-    const b = req.body || {};
+    const p = checkPlace(req.body || {});
+    if (p.error) { fail(res, 400, p.error); return null; }
+    return p;
+  }
+  /** Cleans one place; returns the fields, or { error } saying what is wrong with it. */
+  function checkPlace(b) {
     const name = clean(b.name, 120);
-    const lon = Number(b.lon), lat = Number(b.lat);
-    if (!name) { fail(res, 400, 'Give the place a name'); return null; }
-    if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lon) > 180 || Math.abs(lat) > 90) { fail(res, 400, 'The location is not valid'); return null; }
+    const blank = (v) => v === '' || v === null || v === undefined;
+    const lon = blank(b.lon) ? NaN : Number(b.lon), lat = blank(b.lat) ? NaN : Number(b.lat);
+    if (!name) return { error: 'Give the place a name' };
+    if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lon) > 180 || Math.abs(lat) > 90) return { error: 'The location is not valid' };
     let website = clean(b.website, 300);
     if (website && !/^https?:\/\//i.test(website)) website = `https://${website}`;
-    if (website && !/^https?:\/\/[^\s"'<>]+$/i.test(website)) { fail(res, 400, 'The website address is not valid'); return null; }
+    if (website && !/^https?:\/\/[^\s"'<>]+$/i.test(website)) return { error: 'The website address is not valid' };
     return {
       name, category: clean(b.category, 40) || null, address: clean(b.address, 300) || null, phone: clean(b.phone, 60) || null,
       website: website || null, hours: clean(b.hours, 200) || null, notes: clean(b.notes, 1000) || null,
@@ -109,6 +124,37 @@ export function registerPlaces(app, config, ctx) {
     const now = new Date().toISOString();
     const r = q.insert.run(p.name, p.category, p.address, p.phone, p.website, p.hours, p.notes, p.lon, p.lat, p.visibility, clean(req.body?.added_by, 60) || null, now, now);
     res.json({ ok: true, place: shape(q.byId.get(Number(r.lastInsertRowid))) });
+  });
+
+  // Many places at once (the staff "Import CSV" button). Rows with a "ref" are matched to an earlier
+  // import of the same list. Nothing is deleted; rows that are not valid are reported back.
+  app.post('/api/places/import', sameOrigin, needStaff, (req, res) => {
+    const rows = req.body?.places;
+    if (!Array.isArray(rows) || !rows.length || rows.length > 500) return fail(res, 400, 'Send 1 to 500 places at a time');
+    const now = new Date().toISOString();
+    const by = clean(req.body?.added_by, 60) || 'import';
+    const out = { added: 0, updated: 0, rejected: [] };
+    db.exec('BEGIN');
+    try {
+      rows.forEach((row, i) => {
+        const p = checkPlace(row && typeof row === 'object' ? row : {});
+        if (p.error) { if (out.rejected.length < 50) out.rejected.push({ row: i, name: clean(row?.name, 80), reason: p.error }); return; }
+        if (p.lon < 114 || p.lon > 129 || p.lat < 3 || p.lat > 22) { if (out.rejected.length < 50) out.rejected.push({ row: i, name: p.name, reason: 'The location is outside the Philippines (are lat and lon swapped?)' }); return; }
+        const ref = clean(row.ref, 80) || null;
+        if (ref && q.byRef.get(ref)) {
+          q.updateRef.run(p.name, p.category, p.address, p.phone, p.website, p.hours, p.notes, now, ref);
+          out.updated++;
+        } else {
+          q.insertRef.run(p.name, p.category, p.address, p.phone, p.website, p.hours, p.notes, p.lon, p.lat, p.visibility, by, now, now, ref);
+          out.added++;
+        }
+      });
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+    res.json({ ok: true, ...out });
   });
 
   app.put('/api/places/:id', sameOrigin, needStaff, (req, res) => {
