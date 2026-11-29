@@ -16,6 +16,7 @@ servers — no Google Maps, no Mapbox, no per-request fees.
 | Transit layer (rail lines, stations, terminals), Biking layer, one-way arrows, POI icons | Own vector tiles + own sprite (`tools/sprite`) |
 | Coordinate search, saved places, recent searches, "Search this area" | Web app (saved in the browser) |
 | Terrain (hillshade + 3D), place photos and descriptions (Wikipedia / Wikimedia Commons), Street view (Mapillary) | Open elevation tiles, OSM wiki tags, Mapillary API |
+| Official areas: region, province, city/municipality and barangay of any point with PSGC codes and census population; boundaries layer; area search and outline | Own area data (`admin.db`, built by `tools/admin` from PSA's PSGC and NAMRIA/PSA boundaries published by OCHA) |
 | Jeepney, bus, UV Express, P2P, train and ferry routes: network layer, "which routes pass here?", route details with stops, route search | Own route data (`transit.db`, built by `tools/transit` from OSM route relations) |
 | Reviews and ratings: Google sign-in, one review per person per place, report button, admin moderation page (`/admin`) | Own database (`reviews.db` on a Railway volume) |
 | WAVHub's own places (offices, branches, client sites): staff add and edit them on the map; each is public or staff-only; searchable and reviewable | Own database (same volume as the reviews) |

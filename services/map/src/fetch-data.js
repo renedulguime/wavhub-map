@@ -7,8 +7,8 @@ import { Readable } from 'node:stream';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const FILES = ['ph.pmtiles', 'search.db', 'fonts.tar.gz', 'transit.db'];
-const OPTIONAL = new Set(['transit.db']); // not every data release has these
+const FILES = ['ph.pmtiles', 'search.db', 'fonts.tar.gz', 'transit.db', 'admin.db'];
+const OPTIONAL = new Set(['transit.db', 'admin.db']); // not every data release has these
 
 async function fetchTo(url, dest) {
   const res = await fetch(url, { redirect: 'follow', headers: { 'user-agent': 'wavhub-map/1.0' } });

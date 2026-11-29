@@ -83,6 +83,17 @@
   <h3><span class="m">GET</span><code>/transit/{z}/{x}/{y}.pbf</code> · <code>/transit.json</code></h3>
   <p>Vector tiles of the route network (layer <code>routes</code>; <code>n</code> = number of routes on the segment, <code>k</code> = jeepney, bus, uv, p2p, rail or ferry).</p>
 
+  <h2>Official areas (PSGC) and boundaries</h2>
+  <p>Regions, provinces and districts, cities and municipalities, and barangays with their 10-digit PSGC codes and census population (Philippine Statistics Authority). Boundaries come from NAMRIA and PSA as published by OCHA (CC BY-IGO); they are indicative, not legal borders.</p>
+  <h3><span class="m">GET</span><code>/api/psgc/locate?lon=121.0244&amp;lat=14.5547</code></h3>
+  <p>The barangay, city or municipality, province and region that contain the point, each with its PSGC code. <code>area</code> is <code>null</code> at sea or outside the country.</p>
+  <h3><span class="m">GET</span><code>/api/psgc/{code}</code> · <code>?children=1</code></h3>
+  <p>One area by PSGC code: name, level, population, classes, centre, bounding box and the areas it belongs to. With <code>children=1</code>, also the areas inside it (the barangays of a city, the cities of a province).</p>
+  <h3><span class="m">GET</span><code>/api/psgc/search?q=poblacion&amp;level=barangay</code></h3>
+  <p>Find areas by name. Optional <code>level</code>: region, province, district, city, municipality, submunicipality or barangay.</p>
+  <h3><span class="m">GET</span><code>/boundaries/{z}/{x}/{y}.pbf</code> · <code>/boundaries.json</code></h3>
+  <p>Vector tiles of the boundaries (layers <code>region</code>, <code>province</code>, <code>citymun</code>, <code>barangay</code> from zoom 12, <code>barangay_label</code>; each feature has <code>code</code>, <code>name</code>, <code>level</code>).</p>
+
   <h2>WAVHub places</h2>
   <h3><span class="m">GET</span><code>/api/places</code></h3>
   <p>WAVHub's own places (offices, branches, client sites). Without the staff cookie only public places are returned. Adding and editing is done on the map: right-click → <em>Add a WAVHub place here</em>, after unlocking with the staff passcode.</p>

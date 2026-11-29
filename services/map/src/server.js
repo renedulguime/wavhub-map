@@ -9,6 +9,7 @@ import { config } from './config.js';
 import { TileStore } from './tiles.js';
 import { SearchIndex } from './search.js';
 import { Transit } from './transit.js';
+import { Areas } from './areas.js';
 import { registerReviews } from './reviews.js';
 import { registerPlaces } from './places.js';
 import { Router, MODES } from './routing.js';
@@ -19,6 +20,7 @@ import { ensureData } from './fetch-data.js';
 const tiles = new TileStore(path.join(config.dataDir, 'ph.pmtiles'));
 const search = new SearchIndex(path.join(config.dataDir, 'search.db'));
 const transit = new Transit(path.join(config.dataDir, 'transit.db'));
+const areas = new Areas(path.join(config.dataDir, 'admin.db'));
 const router = new Router(config.valhallaUrl);
 const fontsDir = path.join(config.dataDir, 'fonts');
 const startedAt = new Date().toISOString();
@@ -51,7 +53,7 @@ const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).cat
 // ---------- middleware ----------
 // Tiles are stored gzipped already. Fonts are protobuf, which the default filter skips, yet they shrink ~45%.
 app.use(compression({
-  filter: (req, res) => !req.path.startsWith('/tiles/') && !req.path.startsWith('/transit/')
+  filter: (req, res) => !req.path.startsWith('/tiles/') && !req.path.startsWith('/transit/') && !req.path.startsWith('/boundaries/')
     && (req.path.startsWith('/fonts/') || compression.filter(req, res)),
 }));
 app.use(express.json({ limit: '1mb' }));
@@ -64,7 +66,7 @@ app.use(['/api', '/auth', '/config.json'], (req, res, next) => {
 });
 
 // Public map assets (tiles, styles, fonts) are open to every origin.
-app.use(['/tiles', '/tiles.json', '/transit', '/transit.json', '/styles', '/fonts', '/sprite', '/data'], (req, res, next) => {
+app.use(['/tiles', '/tiles.json', '/transit', '/transit.json', '/boundaries', '/boundaries.json', '/styles', '/fonts', '/sprite', '/data'], (req, res, next) => {
   res.set('access-control-allow-origin', '*');
   next();
 });
@@ -163,6 +165,7 @@ app.get('/api/status', wrap(async (req, res) => {
     started_at: startedAt,
     tiles: tiles.ready ? { ready: true, minzoom: tiles.header.minZoom, maxzoom: tiles.header.maxZoom, built: tiles.metadata?.['planetiler:osm:osmosisreplicationtime'] || null } : { ready: false },
     transit: transit.info,
+    areas: areas.info,
     reviews: reviews.enabled ? { enabled: true, ...reviews.stats() } : { enabled: false },
     places: places ? { enabled: true, staff_passcode_set: places.configured, ...places.stats() } : { enabled: false },
     search: search.ready ? { ready: true, places: Number(search.meta.places), osm_data: search.meta.osm_timestamp, built: search.meta.built_at } : { ready: false },
@@ -242,6 +245,53 @@ app.get('/api/transit/search', (req, res) => {
   res.json({ query: q, routes: transit.search(q.slice(0, 80), num(req.query.limit, 1, 50) || 20) });
 });
 
+// ---------- official areas (PSGC) and their boundaries ----------
+const PSGC_CACHE = 'public, max-age=3600, stale-while-revalidate=86400'; // public reference data, same for everyone
+const LEVELS = new Set(['region', 'province', 'district', 'city', 'municipality', 'submunicipality', 'barangay']);
+app.get('/boundaries.json', (req, res) => {
+  if (!areas.ready) return res.status(503).json({ error: 'Administrative areas not loaded' });
+  res.set('cache-control', 'public, max-age=3600');
+  res.json(areas.tilejson(baseUrl(req)));
+});
+
+app.get('/boundaries/:z/:x/:y.pbf', (req, res) => {
+  const z = Number(req.params.z), x = Number(req.params.x), y = Number(req.params.y);
+  if (![z, x, y].every(Number.isInteger)) return res.sendStatus(400);
+  const data = areas.ready && areas.tile(z, x, y);
+  res.set({ 'cache-control': 'public, max-age=86400, stale-while-revalidate=604800', vary: 'accept-encoding' });
+  if (!data) return res.sendStatus(204);
+  res.set('content-type', 'application/x-protobuf');
+  if (/\bgzip\b/.test(req.get('accept-encoding') || '')) {
+    res.set('content-encoding', 'gzip');
+    return res.send(Buffer.from(data));
+  }
+  res.send(zlib.gunzipSync(Buffer.from(data)));
+});
+
+app.get('/api/psgc/locate', (req, res) => {
+  const p = lonLat(req.query.lon, req.query.lat);
+  if (!p) return bad(res, 'lon and lat required');
+  if (!areas.ready) return res.status(503).json({ error: 'Administrative areas not loaded' });
+  res.set('cache-control', PSGC_CACHE);
+  res.json({ lon: p[0], lat: p[1], area: areas.locate(p[0], p[1]) });
+});
+
+app.get('/api/psgc/search', (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (q.length < 2) return bad(res, 'q must be at least 2 characters');
+  if (!areas.ready) return res.status(503).json({ error: 'Administrative areas not loaded' });
+  const level = LEVELS.has(String(req.query.level)) ? String(req.query.level) : undefined;
+  res.set('cache-control', PSGC_CACHE);
+  res.json({ query: q, areas: areas.search(q.slice(0, 80), { limit: num(req.query.limit, 1, 50) || 20, level }) });
+});
+
+app.get('/api/psgc/:code', (req, res) => {
+  const a = areas.ready && /^\d{10}$/.test(req.params.code) && areas.get(req.params.code);
+  if (!a) return res.status(404).json({ error: 'No area with this PSGC code (10 digits)' });
+  res.set('cache-control', PSGC_CACHE);
+  res.json(req.query.children === '1' ? { ...a, children: areas.children(a.code) } : a);
+});
+
 app.get('/api/place/:id', (req, res) => {
   const r = search.ready && fixed(search.get(Number(req.params.id)));
   r ? res.json(r) : res.sendStatus(404);
@@ -297,7 +347,7 @@ const clientConfig = () => ({
   brand: config.brand, center: config.defaultCenter, zoom: config.defaultZoom, bounds: config.bounds,
   routing: router.enabled, places: places ? { staffConfigured: places.configured } : null,
   reviews: reviews.enabled ? { googleClientId: config.googleClientId || null, devLogin: config.devLogin } : null,
-  traffic: config.traffic, terrain: config.terrain, transit: transit.ready ? transit.info : null, mapillary: config.mapillaryToken || null, categories: Object.entries(QUICK_CATEGORIES).map(([id, c]) => ({ id, label: c.label })), modes: Object.keys(MODES),
+  traffic: config.traffic, terrain: config.terrain, transit: transit.ready ? transit.info : null, areas: areas.ready ? areas.info : null, mapillary: config.mapillaryToken || null, categories: Object.entries(QUICK_CATEGORIES).map(([id, c]) => ({ id, label: c.label })), modes: Object.keys(MODES),
 });
 app.get('/config.json', (req, res) => res.json(clientConfig()));
 
@@ -329,7 +379,8 @@ async function loadData() {
   const t = await tiles.open().catch((e) => (console.error('Tiles:', e.message), false));
   const s = (() => { try { return search.open(); } catch (e) { console.error('Search:', e.message); return false; } })();
   const tr = (() => { try { return transit.open(); } catch (e) { console.error('Transit:', e.message); return false; } })();
-  console.log(`Data in ${config.dataDir}: tiles ${t ? 'ready' : 'MISSING'}, search ${s ? `ready (${search.meta.places} places)` : 'MISSING'}, transit ${tr ? `ready (${transit.meta.routes} routes)` : 'not present'}`);
+  const ar = (() => { try { return areas.open(); } catch (e) { console.error('Areas:', e.message); return false; } })();
+  console.log(`Data in ${config.dataDir}: tiles ${t ? 'ready' : 'MISSING'}, search ${s ? `ready (${search.meta.places} places)` : 'MISSING'}, transit ${tr ? `ready (${transit.meta.routes} routes)` : 'not present'}, PSGC areas ${ar ? 'ready' : 'not present'}`);
 }
 
 app.listen(config.port, () => console.log(`${config.brand} listening on :${config.port}${router.enabled ? ` · routing ${config.valhallaUrl}` : ' · routing off'}`));
@@ -337,7 +388,7 @@ await ensureData(config).catch((e) => console.error('Data download failed:', e.m
 await loadData();
 
 async function warmUp() {
-  for (const name of ['ph.pmtiles', 'transit.db', 'search.db']) {
+  for (const name of ['ph.pmtiles', 'transit.db', 'search.db', 'admin.db']) {
     const file = path.join(config.dataDir, name);
     if (!fs.existsSync(file)) continue;
     const started = Date.now();

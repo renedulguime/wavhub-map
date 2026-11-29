@@ -1,0 +1,10 @@
+{
+  "name": "wavhub-admin-builder",
+  "private": true,
+  "type": "module",
+  "description": "Builds data/dist/admin.db: Philippine administrative areas with PSGC codes (area list, polygons for point lookups, boundary vector tiles). Run: npm install && node build.mjs",
+  "dependencies": {
+    "geojson-vt": "^4.0.2",
+    "vt-pbf": "^3.1.3"
+  }
+}

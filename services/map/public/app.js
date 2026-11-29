@@ -50,6 +50,7 @@ const state = {
   svCoverage: !!cfg.mapillary && saved('svCoverage', '0') === '1',
   svOpen: false,
   routesOn: !!cfg.transit && (params.get('routes') === '1' || params.has('route') || saved('ptRoutes', '0') === '1'),
+  boundaries: !!cfg.areas && (params.get('boundaries') === '1' || saved('boundaries', '0') === '1'),
   routesAt: null, // where the user last asked "which routes pass here?"
   transit: params.get('transit') === '1' || saved('transit', '0') === '1',
   biking: params.get('biking') === '1' || saved('biking', '0') === '1',
@@ -227,6 +228,131 @@ map.on('style.load', applyRoutes);
 map.on('click', 'pt-line', (e) => showRoutesAt(e.lngLat.lng, e.lngLat.lat));
 map.on('mouseenter', 'pt-line', () => { if (!state.measuring) map.getCanvas().style.cursor = 'pointer'; });
 map.on('mouseleave', 'pt-line', () => { if (!state.measuring) map.getCanvas().style.cursor = ''; });
+
+// ---------------- official areas (PSGC) and their boundaries ----------------
+// Regions, provinces, cities/municipalities and barangays with their PSGC codes (PSA), boundaries from
+// NAMRIA and PSA via OCHA. The lines are indicative - good for "which barangay is this?", not for land disputes.
+const AREA_LEVELS = { region: 'Region', province: 'Province', district: 'District', city: 'City', municipality: 'Municipality', submunicipality: 'Sub-municipality', barangay: 'Barangay' };
+const AREA_TILE_LAYERS = ['region', 'province', 'citymun', 'barangay'];
+let shownArea = null; // the area whose card is open (highlighted on the map)
+const areaFilter = () => ['==', ['get', 'code'], shownArea?.code || ''];
+function applyAreas() {
+  for (const l of [...AREA_TILE_LAYERS, 'barangay_label']) for (const id of [`area-${l}`, `area-hl-fill-${l}`, `area-hl-line-${l}`]) if (map.getLayer(id)) map.removeLayer(id);
+  if (map.getSource('areas')) map.removeSource('areas');
+  if (!cfg.areas) return;
+  map.addSource('areas', { type: 'vector', url: '/boundaries.json' });
+  const firstLabel = map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'wavhub')?.id;
+  const onDark = ['dark', 'satellite'].includes(state.theme);
+  const color = onDark ? '#e599f7' : '#862e9c';
+  if (state.boundaries) {
+    const line = (l, minzoom, width, extra = {}) => map.addLayer({
+      id: `area-${l}`, type: 'line', source: 'areas', 'source-layer': l, minzoom,
+      paint: { 'line-color': color, 'line-width': width, ...extra },
+    }, firstLabel);
+    line('barangay', 12, ['interpolate', ['linear'], ['zoom'], 12, 0.5, 16, 1.2], { 'line-opacity': 0.75, 'line-dasharray': [3, 2] });
+    line('citymun', 8, ['interpolate', ['linear'], ['zoom'], 8, 0.5, 12, 1.4, 16, 2.2], { 'line-opacity': 0.85 });
+    line('province', 5, ['interpolate', ['linear'], ['zoom'], 5, 0.8, 10, 2, 16, 3], { 'line-opacity': 0.9 });
+    line('region', 4, ['interpolate', ['linear'], ['zoom'], 4, 1, 10, 2.6, 16, 3.6]);
+    map.addLayer({
+      id: 'area-barangay_label', type: 'symbol', source: 'areas', 'source-layer': 'barangay_label', minzoom: 13,
+      layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': ['interpolate', ['linear'], ['zoom'], 13, 10, 16, 12.5], 'text-transform': 'uppercase', 'text-letter-spacing': 0.06, 'text-max-width': 7 },
+      paint: { 'text-color': color, 'text-halo-color': onDark ? 'rgba(0,0,0,0.85)' : '#ffffff', 'text-halo-width': 1.5 },
+    });
+  }
+  // the highlighted area: the same code is looked for in every level's layer
+  for (const l of AREA_TILE_LAYERS) {
+    map.addLayer({ id: `area-hl-fill-${l}`, type: 'fill', source: 'areas', 'source-layer': l, filter: areaFilter(), paint: { 'fill-color': '#ae3ec9', 'fill-opacity': 0.13 } }, firstLabel);
+    map.addLayer({ id: `area-hl-line-${l}`, type: 'line', source: 'areas', 'source-layer': l, filter: areaFilter(), paint: { 'line-color': onDark ? '#f3d9fa' : '#862e9c', 'line-width': 2.6 } }, firstLabel);
+  }
+}
+map.on('style.load', applyAreas);
+function highlightArea(area) {
+  shownArea = area;
+  for (const l of AREA_TILE_LAYERS) for (const id of [`area-hl-fill-${l}`, `area-hl-line-${l}`]) if (map.getLayer(id)) map.setFilter(id, areaFilter());
+}
+const areaPath = (w, skip) => ['barangay', 'citymun', 'province', 'region'].map((k) => w?.[k]).filter((x) => x && x.code !== skip).map((x) => x.name).join(', ');
+const areaItem = (a) => ({ ...a, area: true, tag: '🗺️', category: null, address: [AREA_LEVELS[a.level], areaPath(a.within, a.code), `PSGC ${a.code}`].filter(Boolean).join(' · ') });
+
+/** Opens the card of an official area and outlines it on the map. */
+async function showArea(code, { fly = true } = {}) {
+  let a;
+  try { a = await api(`/api/psgc/${code}?children=1`); } catch { toast('No official area with that PSGC code'); return; }
+  endMovePin();
+  resultsEl.replaceChildren();
+  clearNearby();
+  clearRoute();
+  state.routesAt = null;
+  placeMarker?.remove();
+  currentPlace = null;
+  q.value = a.name;
+  highlightArea(a);
+  if (fly && a.bbox) {
+    const phone = innerWidth <= 640;
+    map.fitBounds([[a.bbox[0], a.bbox[1]], [a.bbox[2], a.bbox[3]]], { maxZoom: 16, duration: 900,
+      padding: phone ? { top: 70, bottom: Math.round(innerHeight * 0.45), left: 30, right: 30 } : { top: 70, bottom: 70, left: 430, right: 70 } });
+  }
+  const n = (v) => Number(v).toLocaleString();
+  const w = a.within || {};
+  const rows = [
+    ['PSGC code', a.code],
+    ['Old code', a.old_code],
+    ['Population', a.population ? `${n(a.population)} (2024 census)` : null],
+    ['City class', a.city_class],
+    ['Income class', a.income_class],
+    ['Urban / rural', { U: 'Urban', R: 'Rural' }[a.urban_rural] || a.urban_rural],
+    ['Land area', a.area_km2 ? `about ${n(a.area_km2)} km²` : null],
+  ].filter(([, v]) => v);
+  const parents = [['City / municipality', w.citymun], ['Province', w.province], ['Region', w.region]].filter(([, x]) => x && x.code !== a.code);
+  const kids = a.children || [];
+  const kidWord = kids.length && kids.every((k) => k.level === 'barangay') ? 'barangays' : a.level === 'region' ? 'provinces and districts' : kids.some((k) => k.level === 'barangay') ? 'barangays and districts' : 'cities and municipalities';
+  const box = $('#place');
+  box.dataset.key = `area:${a.code}`;
+  box.innerHTML = `
+    <div class="cat"><span class="own-tag" style="color:#862e9c">Official area</span> · ${esc(AREA_LEVELS[a.level] || a.level)}</div>
+    <h2>${esc(a.name)}</h2>
+    <div class="addr">${esc(areaPath(w, a.code))}</div>
+    <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}
+      ${parents.map(([k, x]) => `<dt>${k}</dt><dd><a href="#" data-area="${x.code}">${esc(x.name)}</a></dd>`).join('')}</dl>
+    <div class="actions">
+      <button class="btn primary" data-a="code">Copy PSGC code</button>
+      ${a.center ? '<button class="btn" data-a="to">Directions</button>' : ''}
+      <button class="btn" data-a="share">Share</button>
+    </div>
+    ${kids.length ? `<details class="area-kids"><summary>${kids.length} ${kidWord}</summary><ul>${kids.map((k) => `<li><a href="#" data-area="${k.code}">${esc(k.name)}</a>${k.population ? `<span>${n(k.population)}</span>` : ''}</li>`).join('')}</ul></details>` : ''}
+    <p class="area-note">${a.bbox ? 'The outline is indicative, not a legal boundary.' : 'No boundary shape is available for this area yet.'} Boundaries: NAMRIA and PSA via OCHA. Codes and population: PSA, PSGC ${esc(cfg.areas?.psgc_release || '')}.</p>`;
+  box.classList.remove('hidden');
+  box.querySelector('[data-a=code]').onclick = () => copy(a.code);
+  box.querySelector('[data-a=share]').onclick = () => share(`${location.origin}/?area=${a.code}`, a.name);
+  const to = box.querySelector('[data-a=to]');
+  if (to) to.onclick = () => openDirections(null, { lon: a.center[0], lat: a.center[1], label: a.name });
+  for (const link of box.querySelectorAll('[data-area]')) link.onclick = (e) => { e.preventDefault(); showArea(link.dataset.area); };
+  showSearchView();
+}
+/** Right-click > "Which barangay is this?" */
+async function areaAt(lon, lat) {
+  try {
+    const { area } = await api(`/api/psgc/locate?lon=${lon.toFixed(6)}&lat=${lat.toFixed(6)}`);
+    if (!area) return toast('No barangay here (sea, or outside the Philippines)', 3500);
+    showArea(area.code, { fly: false });
+  } catch (e) { toast(e.message); }
+}
+/** Adds the official barangay / city / province / region (with PSGC codes) to an open place card. */
+async function loadOfficialArea(p, box) {
+  if (!cfg.areas) return;
+  const key = box.dataset.key;
+  let area;
+  try { ({ area } = await api(`/api/psgc/locate?lon=${p.lon.toFixed(6)}&lat=${p.lat.toFixed(6)}`)); } catch { return; }
+  const slot = box.querySelector('#place-official');
+  if (!area || !slot || box.dataset.key !== key) return;
+  const rows = [['Barangay', area.barangay], ['City / municipality', area.citymun], ['Province', area.province], ['Region', area.region]].filter(([, x]) => x);
+  // the official names replace the looser ones that came with the map data
+  for (const dt of box.querySelectorAll('dl > dt')) if (['Barangay', 'City', 'Province'].includes(dt.textContent)) { dt.nextElementSibling?.remove(); dt.remove(); }
+  slot.innerHTML = `<div class="official-title">Official area <span>PSGC</span></div>
+    <dl>${rows.map(([k, x]) => `<dt>${k}</dt><dd><a href="#" data-area="${x.code}">${esc(x.name)}</a> <code>${x.code}</code></dd>`).join('')}</dl>`;
+  for (const link of slot.querySelectorAll('[data-area]')) link.onclick = (e) => { e.preventDefault(); showArea(link.dataset.area); };
+  slot.classList.remove('hidden');
+}
+if (cfg.areas && /^\d{10}$/.test(params.get('area') || '')) map.once('load', () => showArea(params.get('area')));
 
 const routeItem = (r) => ({
   ...r, route: true, tag: PT_ICONS[r.kind] || '🚌',
@@ -433,9 +559,12 @@ const runSearch = debounce(async () => {
   if (text.length < 2) { resultsEl.replaceChildren(); return; }
   try {
     // places, plus jeepney / bus routes whose number, name, end points or operator match
-    const [{ results }, routeHits] = await Promise.all([
+    const [{ results }, routeHits, areaHits] = await Promise.all([
       api(`/api/search?q=${encodeURIComponent(text)}&limit=8${focusParams()}`),
       cfg.transit ? api(`/api/transit/search?q=${encodeURIComponent(text)}&limit=5`).then((r) => r.routes).catch(() => []) : [],
+      // official areas by name, or one area by its 10-digit PSGC code
+      !cfg.areas ? [] : /^\d{10}$/.test(text) ? api(`/api/psgc/${text}`).then((a) => [a]).catch(() => [])
+        : api(`/api/psgc/search?q=${encodeURIComponent(text)}&limit=4`).then((r) => r.areas).catch(() => []),
     ]);
     if (q.value.trim() !== text) return;
     // WAVHub's own places come first
@@ -444,9 +573,11 @@ const runSearch = debounce(async () => {
     const items = [
       ...(ours.length ? [{ header: 'WAVHub places' }, ...ours, ...(results.length ? [{ header: 'Other places' }] : [])] : []),
       ...results,
+      ...(areaHits.length ? [{ header: 'Official areas (PSGC)' }, ...areaHits.map(areaItem)] : []),
       ...(routeHits.length ? [{ header: 'Routes' }, ...routeHits.map(routeItem)] : []),
     ];
     renderResults(items, resultsEl, (r) => {
+      if (r.area) return showArea(r.code);
       if (!r.route) return showPlace(r);
       state.routesAt = null;
       if (!state.routesOn) { state.routesOn = true; $('#opt-routes').checked = true; save('ptRoutes', '1'); applyRoutes(); }
@@ -455,7 +586,7 @@ const runSearch = debounce(async () => {
     if (!items.length) resultsEl.replaceChildren(el('li', { className: 'note', textContent: 'No results. Try a street, barangay or city name.' }));
   } catch (e) { toast(e.message); }
 }, 180);
-q.addEventListener('input', () => { $('#place').classList.add('hidden'); runSearch(); });
+q.addEventListener('input', () => { $('#place').classList.add('hidden'); highlightArea(null); runSearch(); });
 q.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || !lastResults[0]) return;
   if (lastResults[0].coords) showCoords(lastResults[0].coords); else showPlace(lastResults[0]);
@@ -467,6 +598,7 @@ q.addEventListener('focus', () => {
 
 function showPlace(p) {
   endMovePin();
+  highlightArea(null);
   resultsEl.replaceChildren();
   clearNearby();
   clearRoute();
@@ -508,6 +640,7 @@ function showPlace(p) {
     <p class="about hidden" id="place-about"></p>
     <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${k === 'Website' ? `<a href="${esc(/^https?:/.test(v) ? v : `https://${v}`)}" target="_blank" rel="noopener">${esc(v)}</a>` : esc(v)}</dd>`).join('')}
       <dt>Coords</dt><dd>${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}</dd></dl>
+    <div class="official hidden" id="place-official"></div>
     <div class="actions">
       <button class="btn primary" data-a="to">Directions</button>
       <button class="btn" data-a="from">Start here</button>
@@ -520,6 +653,7 @@ function showPlace(p) {
     </div>
     <section class="reviews hidden" id="place-reviews"></section>`;
   box.classList.remove('hidden');
+  loadOfficialArea(p, box);
   const at = { lon: p.lon, lat: p.lat, label: p.name };
   box.querySelector('[data-a=to]').onclick = () => openDirections(null, at);
   box.querySelector('[data-a=from]').onclick = () => openDirections(at, null);
@@ -1496,6 +1630,7 @@ function openCtx(e) {
     item(`Move the pin of “${p.name.length > 22 ? `${p.name.slice(0, 21)}…` : p.name}” here`, () => movePin(p, [lng, lat]));
   }
   if (cfg.places) item('Add a WAVHub place here', () => placeForm({ lon: lng, lat }));
+  if (cfg.areas) item('Which barangay is this? (PSGC)', () => areaAt(lng, lat));
   if (cfg.transit) item('Jeep & bus routes here', () => showRoutesAt(lng, lat));
   if (cfg.mapillary) item('Street view here', () => openStreetView(lng, lat));
   item('Measure distance from here', () => { startMeasure(); addMeasurePoint([lng, lat]); });
@@ -1605,6 +1740,16 @@ for (const key of ['transit', 'biking']) {
     state[key] = e.target.checked;
     save(key, state[key] ? '1' : '0');
     applyThematic();
+  };
+}
+if (cfg.areas) {
+  $('#opt-areas-row').classList.remove('hidden');
+  $('#opt-areas').checked = state.boundaries;
+  $('#opt-areas').onchange = (e) => {
+    state.boundaries = e.target.checked;
+    save('boundaries', state.boundaries ? '1' : '0');
+    applyAreas();
+    if (state.boundaries && map.getZoom() < 12) toast('Zoom in to see barangay boundaries.', 3500);
   };
 }
 if (cfg.transit) {

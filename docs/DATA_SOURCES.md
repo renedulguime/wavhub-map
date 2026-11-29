@@ -63,3 +63,18 @@ These are different databases with their own licences and need a proper conflati
 
 Wherever the map, search results or routes are shown, keep **"© OpenStreetMap contributors"**
 visible. The built-in styles and the web app already do this.
+
+## Official administrative areas (PSGC) and boundaries
+
+Built by `tools/admin/build.mjs` into `admin.db` (about 100 MB): 18 regions, 86 provinces and districts,
+1,642 cities and municipalities, 42,008 barangays.
+
+| What | Source | Licence / notes |
+| --- | --- | --- |
+| PSGC codes, official names, 2024 census population, city and income classes | Philippine Statistics Authority, Philippine Standard Geographic Code (3Q 2026 publication) | Public reference data of the PSA. Credit: "PSGC, Philippine Statistics Authority". |
+| Boundary shapes | NAMRIA and PSA, published by UN OCHA as the Philippines common operational dataset (HDX COD-AB); taken from the pinned release v1.1.1 of `faeldon/philippines-json-maps`, which re-codes them to the current PSGC | CC BY 3.0 IGO. Credit: "NAMRIA and PSA via OCHA". The download is checked against a fixed SHA-256. |
+
+The boundaries were drawn for the census and for humanitarian work. They are **indicative**: fine for
+"which barangay is this address in?", reports and delivery zones, not for land or border disputes.
+Four recently created barangays have a PSGC entry but no shape yet; they are listed without an outline.
+To move to a newer PSGC release, update the release tag, checksum and CSV path at the top of the builder.
