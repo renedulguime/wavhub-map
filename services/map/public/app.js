@@ -554,12 +554,14 @@ function showPlace(p) {
       box.querySelector('.actions').append(edit, del);
     }
   }
-  // A place from the map data whose pin is in the wrong spot: staff can drag it to the right one.
-  if (!own && cfg.places && /^[NWR]\d+$/.test(p.osm || '')) {
+  // A pin in the wrong spot: staff can drag it to the right one. Works for places from the map data
+  // and for WAVHub's own places alike.
+  currentPlace = p;
+  if (canMovePin(p)) {
     const move = el('button', { className: 'btn', textContent: '📍 Move pin', title: 'Drag the pin to the correct spot' });
     move.onclick = () => movePin(p);
     box.querySelector('.actions').append(move);
-    if (p.pin_corrected) {
+    if (!own && p.pin_corrected) {
       box.querySelector('.addr').append(el('span', { className: 'fix-tag', textContent: ' · pin corrected by WAVHub' }));
       const reset = el('button', { className: 'btn', textContent: 'Reset pin', title: 'Go back to the position from the map data' });
       reset.onclick = () => resetPin(p);
@@ -580,34 +582,54 @@ function updateStoredPosition(p, lon, lat, corrected) {
     if (changed) save(list, JSON.stringify(items));
   }
 }
-function movePin(p) {
-  if (!staffMode) return staffUnlock(() => { showPlace(p); movePin(p); });
+let currentPlace = null; // the place whose card is open (used by "Move pin here" in the right-click menu)
+const canMovePin = (p) => !!cfg.places && !!p && (!!p.ckey || /^[NWR]\d+$/.test(p.osm || ''));
+const placeCardOpen = () => !!currentPlace && !$('#place').classList.contains('hidden') && $('#place').dataset.key === placeKey(currentPlace);
+
+/** Stores a new position: in the place itself for a WAVHub place, as a correction for a map place. */
+async function savePinPosition(p, lon, lat) {
+  if (p.ckey) {
+    const own = customPlaces.find((c) => c.key === p.ckey);
+    if (!own) throw new Error('This place no longer exists');
+    const r = await postJson(`/api/places/${own.id}`, { ...own, lon, lat }, 'PUT');
+    await loadCustomPlaces();
+    updateStoredPosition(p, r.place.lon, r.place.lat, false);
+    return ownPlace(r.place);
+  }
+  await postJson(`/api/place-fixes/${p.osm}`, { lon, lat, old_lon: p.lon, old_lat: p.lat, name: p.name }, 'PUT');
+  updateStoredPosition(p, lon, lat, true);
+  return { ...p, lon, lat, pin_corrected: true };
+}
+
+/** Drag-to-move mode. `target` ([lon, lat]) starts with the pin already at that spot, ready to save. */
+function movePin(p, target) {
+  if (!staffMode) return staffUnlock(() => { showPlace(p); movePin(p, target); });
   endMovePin();
+  let [lon, lat] = target || [p.lon, p.lat];
   placeMarker?.remove();
-  placeMarker = new maplibregl.Marker({ element: pin('red'), draggable: true }).setLngLat([p.lon, p.lat]).addTo(map);
+  placeMarker = new maplibregl.Marker({ element: pin('red'), draggable: true }).setLngLat([lon, lat]).addTo(map);
   // The controls float over the map and the panel gets out of the way: on a phone the panel would
   // otherwise sit on top of the very pin that has to be dragged.
   document.body.classList.add('moving-pin');
-  map.easeTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 17), duration: 400 });
-  let { lon, lat } = p;
-  const info = el('div', { className: 'move-note', textContent: 'Drag the red pin to the correct spot, then save.' });
-  const saveBtn = el('button', { className: 'btn primary', textContent: 'Save position', disabled: true });
+  map.easeTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 17), duration: 400 });
+  const info = el('div', { className: 'move-note' });
+  const saveBtn = el('button', { className: 'btn primary', textContent: 'Save position' });
   const cancel = el('button', { className: 'btn', textContent: 'Cancel' });
-  placeMarker.on('dragend', () => {
-    ({ lng: lon, lat } = placeMarker.getLngLat());
+  const update = () => {
     const moved = Math.round(metersBetween([p.lon, p.lat], [lon, lat]));
-    info.textContent = `Moved ${moved} m. Save to keep it here.`;
+    info.textContent = moved < 1 ? 'Drag the red pin to the correct spot, then save.' : `Moved ${moved} m. Drag to fine-tune, then save.`;
     saveBtn.disabled = moved < 1;
-  });
+  };
+  update();
+  placeMarker.on('dragend', () => { ({ lng: lon, lat } = placeMarker.getLngLat()); update(); });
   cancel.onclick = () => { endMovePin(); showPlace(p); };
   saveBtn.onclick = async () => {
     saveBtn.disabled = true;
     try {
-      await postJson(`/api/place-fixes/${p.osm}`, { lon, lat, old_lon: p.lon, old_lat: p.lat, name: p.name }, 'PUT');
-      updateStoredPosition(p, lon, lat, true);
+      const moved = await savePinPosition(p, lon, lat);
       endMovePin();
       toast('Pin moved. WAVMAP now uses this position.');
-      showPlace({ ...p, lon, lat, pin_corrected: true });
+      showPlace(moved);
     } catch (e) { toast(e.message, 4000); saveBtn.disabled = false; }
   };
   document.body.append(el('div', { className: 'move-bar', id: 'move-bar' }, el('b', { textContent: `Move the pin of ${p.name}` }), info, el('div', { className: 'actions' }, saveBtn, cancel)));
@@ -1468,6 +1490,11 @@ function openCtx(e) {
   item('Directions from here', async () => openDirections({ ...at, label: await labelFor(lng, lat) }, null));
   item('Directions to here', async () => openDirections(null, { ...at, label: await labelFor(lng, lat) }));
   item('Reachable area from here', () => isochrone(at));
+  // with a place card open: move that place's pin to the spot that was right-clicked
+  if (placeCardOpen() && canMovePin(currentPlace)) {
+    const p = currentPlace;
+    item(`Move the pin of “${p.name.length > 22 ? `${p.name.slice(0, 21)}…` : p.name}” here`, () => movePin(p, [lng, lat]));
+  }
   if (cfg.places) item('Add a WAVHub place here', () => placeForm({ lon: lng, lat }));
   if (cfg.transit) item('Jeep & bus routes here', () => showRoutesAt(lng, lat));
   if (cfg.mapillary) item('Street view here', () => openStreetView(lng, lat));
@@ -1478,9 +1505,10 @@ function openCtx(e) {
     setOverlay('iso', { type: 'FeatureCollection', features: [] });
   });
   const { x, y } = e.point;
-  ctx.style.left = `${Math.min(x, innerWidth - 220)}px`;
-  ctx.style.top = `${Math.min(y, innerHeight - 320)}px`;
+  // show it first so its real size is known, then keep the whole menu inside the window
   ctx.classList.remove('hidden');
+  ctx.style.left = `${Math.max(8, Math.min(x, innerWidth - ctx.offsetWidth - 8))}px`;
+  ctx.style.top = `${Math.max(8, Math.min(y, innerHeight - ctx.offsetHeight - 8))}px`;
 }
 map.on('contextmenu', openCtx);
 let pressTimer;
