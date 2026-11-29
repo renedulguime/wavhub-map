@@ -623,10 +623,10 @@ function resetSearch(focus) {
   clearNearby();
   resultsEl.replaceChildren();
   if (focus) q.focus();
-  renderHome();
+  if (browsing) renderBrowse(); else renderHome(); // closing a card goes back to the list it was opened from
 }
 $('#q-clear').onclick = () => resetSearch(true);
-q.addEventListener('input', () => { $('#place').classList.add('hidden'); highlightArea(null); syncClear(); runSearch(); });
+q.addEventListener('input', () => { stopBrowse(); $('#place').classList.add('hidden'); highlightArea(null); syncClear(); runSearch(); });
 q.addEventListener('keydown', (e) => {
   const items = [...resultsEl.querySelectorAll('li[role=option]')];
   const at = items.findIndex((li) => li.classList.contains('active'));
@@ -864,14 +864,103 @@ async function loadCustomPlaces() {
     staffMode = r.staff;
     placeCategories = r.categories;
   } catch { return; }
-  setOverlay('custom', {
-    type: 'FeatureCollection',
-    features: customPlaces.map((c) => ({ type: 'Feature', properties: { key: c.key, name: c.name, staff: c.visibility === 'staff', bulk: !!c.ref }, geometry: { type: 'Point', coordinates: [c.lon, c.lat] } })),
-  });
+  drawOwnPlaces();
+  if (browsing) renderBrowse();
+  ownChip();
   const link = $('#staff-link');
   link.classList.remove('hidden');
   link.textContent = staffMode ? 'Staff on · lock' : 'Staff';
   $('#import-link').classList.toggle('hidden', !staffMode);
+}
+// ---- browse the list of WAVHub's own places ----
+let browsing = null; // { category, text, more } while the list is open
+const isApprox = (c) => /APPROXIMATE position/.test(c.notes || '');
+function drawOwnPlaces() {
+  const list = browsing ? browseMatches() : customPlaces;
+  setOverlay('custom', {
+    type: 'FeatureCollection',
+    // while browsing, the listed places show at every zoom (imported lists are otherwise hidden when zoomed out)
+    features: list.map((c) => ({ type: 'Feature', properties: { key: c.key, name: c.name, staff: c.visibility === 'staff', bulk: !!c.ref && !browsing }, geometry: { type: 'Point', coordinates: [c.lon, c.lat] } })),
+  });
+}
+function browseMatches() {
+  const words = (browsing.text || '').toLowerCase().split(/\s+/).filter(Boolean);
+  return customPlaces.filter((c) => {
+    if (browsing.category === '~approx' ? !isApprox(c) : browsing.category && (c.category || 'Other') !== browsing.category) return false;
+    if (!words.length) return true;
+    const hay = `${c.name} ${c.address || ''} ${c.notes || ''}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
+function renderBrowse() {
+  const centre = map.getCenter();
+  const matches = browseMatches().map((c) => ({ ...ownPlace(c), tag: c.visibility === 'staff' ? '🔒' : '📍', distance_m: centre.distanceTo(new maplibregl.LngLat(c.lon, c.lat)) }))
+    .sort((a, b) => a.distance_m - b.distance_m);
+  const shown = matches.slice(0, browsing.more);
+  lastResults = shown;
+  renderResults(shown);
+  // filter row: category, words, and a button that fits the map to everything listed
+  const counts = {};
+  for (const c of customPlaces) counts[c.category || 'Other'] = (counts[c.category || 'Other'] || 0) + 1;
+  const approx = customPlaces.filter(isApprox).length;
+  const select = el('select', { className: 'browse-cat' });
+  select.append(el('option', { value: '', textContent: `All places (${customPlaces.length.toLocaleString()})` }),
+    ...Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([k, n]) => el('option', { value: k, textContent: `${k} (${n.toLocaleString()})` })));
+  if (approx) select.append(el('option', { value: '~approx', textContent: `Approximate pins to fix (${approx.toLocaleString()})` }));
+  select.value = browsing.category || '';
+  select.onchange = () => { browsing.category = select.value; browsing.more = 60; drawOwnPlaces(); renderBrowse(); };
+  const input = el('input', { type: 'search', className: 'browse-text', placeholder: 'Filter by name, city, store no…', value: browsing.text || '' });
+  input.oninput = debounce(() => {
+    browsing.text = input.value; browsing.more = 60; drawOwnPlaces(); renderBrowse();
+    const again = resultsEl.querySelector('.browse-text'); again.focus(); again.setSelectionRange(again.value.length, again.value.length);
+  }, 220);
+  const fit = el('button', { className: 'link-btn', textContent: 'Show all on map' });
+  fit.onclick = () => {
+    if (!matches.length) return;
+    const b = new maplibregl.LngLatBounds();
+    matches.forEach((m) => b.extend([m.lon, m.lat]));
+    map.fitBounds(b, { padding: innerWidth <= 640 ? 40 : { top: 60, bottom: 60, left: 430, right: 60 }, maxZoom: 15 });
+  };
+  const head = el('li', { className: 'browse-head' }, select, input,
+    el('div', { className: 'browse-info' }, el('span', { textContent: `${matches.length.toLocaleString()} places, nearest to the middle of the map first` }), fit));
+  resultsEl.prepend(head);
+  if (!matches.length) resultsEl.append(el('li', { className: 'note', textContent: 'No place matches this filter.' }));
+  if (matches.length > shown.length) {
+    const more = el('li', { className: 'note browse-more', textContent: `Show more (${(matches.length - shown.length).toLocaleString()} left)` });
+    more.onclick = () => { browsing.more += 100; renderBrowse(); };
+    resultsEl.append(more);
+  }
+}
+function startBrowse() {
+  clearNearby();
+  highlightArea(null);
+  placeMarker?.remove();
+  $('#place').classList.add('hidden');
+  q.value = '';
+  syncClear();
+  browsing = { category: '', text: '', more: 60 };
+  $('#own-chip')?.classList.add('on');
+  showSearchView();
+  drawOwnPlaces();
+  renderBrowse();
+}
+function stopBrowse() {
+  if (!browsing) return;
+  browsing = null;
+  $('#own-chip')?.classList.remove('on');
+  drawOwnPlaces();
+}
+/** The first chip: opens the list of our own places (only there when there are any). */
+function ownChip() {
+  let chip = $('#own-chip');
+  if (!customPlaces.length) { chip?.remove(); return; }
+  if (!chip) {
+    chip = el('button', { className: 'chip own-chip', id: 'own-chip' });
+    chip.onclick = () => { if (browsing) { stopBrowse(); resultsEl.replaceChildren(); renderHome(); } else startBrowse(); };
+    $('#chips').prepend(chip);
+  }
+  chip.textContent = `📍 WAVHub places (${customPlaces.length.toLocaleString()})`;
+  chip.classList.toggle('on', !!browsing);
 }
 const placesReady = loadCustomPlaces();
 
@@ -1360,6 +1449,7 @@ $('#chips').replaceChildren(...cfg.categories.map((c) => {
   const b = el('button', { className: 'chip', textContent: c.label });
   b.onclick = () => {
     if (activeChip === b) { clearNearby(); resultsEl.replaceChildren(); return; }
+    stopBrowse();
     clearNearby();
     $('#place').classList.add('hidden');
     activeChip = b;

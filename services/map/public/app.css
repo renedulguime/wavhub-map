@@ -320,3 +320,13 @@ body.moving-pin .panel, body.moving-pin .tools, body.moving-pin .search-area { d
 .view, .area-kids ul, .popover { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .route-actions .opt { font-size: 12.5px; gap: 4px; }
 .route-actions { gap: 4px 10px; }
+
+/* ---- list of WAVHub's own places ---- */
+.own-chip { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.own-chip.on { background: var(--accent); color: var(--accent-fg); }
+.results li.browse-head { cursor: default; display: grid; gap: 6px; padding: 6px 2px 8px; border-bottom: 1px solid var(--line); border-radius: 0; }
+.results li.browse-head:hover { background: none; }
+.browse-cat, .browse-text { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-2); }
+.browse-info { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-2); }
+.results li.browse-more { cursor: pointer; color: var(--accent); text-align: center; }
+@media (max-width: 640px) { .browse-cat, .browse-text { font-size: 16px; } }
