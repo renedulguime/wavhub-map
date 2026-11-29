@@ -484,28 +484,22 @@ $('#sv-close').onclick = closeStreetView;
 
 /** Green lines where street-level photos exist; shown while street view is open or when switched on. */
 function applyStreetCoverage() {
-  for (const id of ['sv-img', 'sv-seq']) if (map.getLayer(id)) map.removeLayer(id);
+  if (map.getLayer('sv-seq')) map.removeLayer('sv-seq');
   if (map.getSource('mly')) map.removeSource('mly');
   if (!cfg.mapillary || !(state.svCoverage || state.svOpen)) return;
   map.addSource('mly', {
-    type: 'vector', minzoom: 6, maxzoom: 14, attribution: '© <a href="https://www.mapillary.com/">Mapillary</a>',
+    // maxzoom 13: the z14 tiles also carry every single photo point (about 2 MB each in Makati)
+    type: 'vector', minzoom: 6, maxzoom: 13, attribution: '© <a href="https://www.mapillary.com/">Mapillary</a>',
     tiles: [`https://tiles.mapillary.com/maps/vtp/mly1_public/2/{z}/{x}/{y}?access_token=${encodeURIComponent(cfg.mapillary)}`],
   });
   const firstLabel = map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'wavhub')?.id;
   map.addLayer({ id: 'sv-seq', type: 'line', source: 'mly', 'source-layer': 'sequence', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': '#05cb63', 'line-opacity': 0.75, 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1, 14, 2.5, 18, 5] } }, firstLabel);
-  map.addLayer({ id: 'sv-img', type: 'circle', source: 'mly', 'source-layer': 'image', minzoom: 16,
-    paint: { 'circle-radius': 3.5, 'circle-color': '#05cb63', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1 } }, firstLabel);
+    paint: { 'line-color': '#05cb63', 'line-opacity': 0.6, 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1, 14, 2, 18, 4] } }, firstLabel);
 }
 map.on('style.load', applyStreetCoverage);
-for (const layer of ['sv-seq', 'sv-img']) {
-  map.on('click', layer, (e) => {
-    const f = e.features[0];
-    openStreetView(e.lngLat.lng, e.lngLat.lat, layer === 'sv-img' ? f.properties.id : null);
-  });
-  map.on('mouseenter', layer, () => { map.getCanvas().style.cursor = 'pointer'; });
-  map.on('mouseleave', layer, () => { map.getCanvas().style.cursor = ''; });
-}
+map.on('click', 'sv-seq', (e) => openStreetView(e.lngLat.lng, e.lngLat.lat));
+map.on('mouseenter', 'sv-seq', () => { map.getCanvas().style.cursor = 'pointer'; });
+map.on('mouseleave', 'sv-seq', () => { map.getCanvas().style.cursor = ''; });
 
 // ---------------- nearby categories ----------------
 let activeChip = null;
@@ -965,8 +959,7 @@ map.on('click', async (e) => {
   ctx.classList.add('hidden');
   if (state.measuring) return addMeasurePoint(e.lngLat.toArray());
   // a click on a street-view coverage line opens the photo viewer (handled above), nothing else
-  const svLayers = ['sv-seq', 'sv-img'].filter((l) => map.getLayer(l));
-  if (svLayers.length && map.queryRenderedFeatures(e.point, { layers: svLayers }).length) return;
+  if (map.getLayer('sv-seq') && map.queryRenderedFeatures(e.point, { layers: ['sv-seq'] }).length) return;
   if (!$('#view-route').classList.contains('hidden')) {
     const i = state.stops.findIndex((s) => !s);
     if (i === -1) return;
