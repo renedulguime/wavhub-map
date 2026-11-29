@@ -40,6 +40,8 @@ function kindOf(t) {
   if (/\bP2P\b|point[- ]to[- ]point/i.test(text)) return 'p2p';
   if (t.route === 'jeepney' || t.bus === 'share_taxi' || /jeepney|\bPUJ\b/i.test(text)) return 'jeepney';
   if (t.route === 'share_taxi') return 'jeepney'; // shared taxis that are not UV Express are jeepneys here
+  // Cebu jeepney route codes look like 04L, 21D, 62C; some are mapped as plain bus routes
+  if (/Region VII/i.test(t.network || '') && /^\d{2}[A-Z](\b|x$)/.test(t.ref || '')) return 'jeepney';
   return 'bus';
 }
 
