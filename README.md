@@ -18,6 +18,7 @@ servers — no Google Maps, no Mapbox, no per-request fees.
 | Terrain (hillshade + 3D), place photos and descriptions (Wikipedia / Wikimedia Commons), Street view (Mapillary) | Open elevation tiles, OSM wiki tags, Mapillary API |
 | Jeepney, bus, UV Express, P2P, train and ferry routes: network layer, "which routes pass here?", route details with stops, route search | Own route data (`transit.db`, built by `tools/transit` from OSM route relations) |
 | Reviews and ratings: Google sign-in, one review per person per place, report button, admin moderation page (`/admin`) | Own database (`reviews.db` on a Railway volume) |
+| WAVHub's own places (offices, branches, client sites): staff add and edit them on the map; each is public or staff-only; searchable and reviewable | Own database (same volume as the reviews) |
 | Developer API + drop-in MapLibre style URLs for web, Android, iOS, Flutter | See `/docs` on the running server |
 
 ## How it fits together
@@ -78,6 +79,7 @@ baked into the Docker image, so no Railway volume is needed.
 | `GOOGLE_CLIENT_ID` | Google OAuth client ID (Web application) for signing in to write reviews. Empty = reviews are read-only |
 | `ADMIN_PASSWORD` | 8+ characters. Enables the moderation page at `/admin` |
 | `USER_DATA_DIR` | Where `reviews.db` lives. In the Docker image this is `/app/userdata`, which **must be a Railway volume** or reviews are lost on every deploy |
+| `STAFF_PASSCODE` | 8+ characters. Lets WAVHub staff unlock **Add a WAVHub place** (right-click the map) and see staff-only places. Empty = places are read-only |
 | `BACKUP_TOKEN` | 24+ random characters. Lets the off-site backup job (private repo `wavhub-map-backups`) download the reviews from `/api/backup` |
 | `SESSION_SECRET` | Optional. Signs the sign-in cookie; generated and stored with the reviews when not set |
 | `MAP_BRAND` | Name shown in the UI (default `WAVHub Map`) |

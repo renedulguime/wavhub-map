@@ -10,6 +10,7 @@ import { TileStore } from './tiles.js';
 import { SearchIndex } from './search.js';
 import { Transit } from './transit.js';
 import { registerReviews } from './reviews.js';
+import { registerPlaces } from './places.js';
 import { Router, MODES } from './routing.js';
 import { buildStyle, THEME_NAMES } from './style.js';
 import { QUICK_CATEGORIES } from './categories.js';
@@ -88,6 +89,8 @@ app.use('/auth', rateLimit);
 
 // ---------- reviews and ratings (sign-in, posting, moderation) ----------
 const reviews = registerReviews(app, config, { devLogin: config.devLogin });
+// WAVHub's own places (added by staff) live in the same database
+const places = reviews.enabled ? registerPlaces(app, config, reviews.ctx) : null;
 
 // ---------- tiles ----------
 app.get('/tiles.json', (req, res) => {
@@ -148,6 +151,7 @@ app.get('/api/status', wrap(async (req, res) => {
     tiles: tiles.ready ? { ready: true, minzoom: tiles.header.minZoom, maxzoom: tiles.header.maxZoom, built: tiles.metadata?.['planetiler:osm:osmosisreplicationtime'] || null } : { ready: false },
     transit: transit.info,
     reviews: reviews.enabled ? { enabled: true, ...reviews.stats() } : { enabled: false },
+    places: places ? { enabled: true, staff_passcode_set: places.configured, ...places.stats() } : { enabled: false },
     search: search.ready ? { ready: true, places: Number(search.meta.places), osm_data: search.meta.osm_timestamp, built: search.meta.built_at } : { ready: false },
     routing: await router.status(),
     modes: Object.keys(MODES),
@@ -278,7 +282,8 @@ app.post('/api/snap', wrap(async (req, res) => {
 app.get('/healthz', (req, res) => res.json({ ok: true, tiles: tiles.ready, search: search.ready }));
 app.get('/config.json', (req, res) => res.json({
   brand: config.brand, center: config.defaultCenter, zoom: config.defaultZoom, bounds: config.bounds,
-  routing: router.enabled, reviews: reviews.enabled ? { googleClientId: config.googleClientId || null, devLogin: config.devLogin } : null,
+  routing: router.enabled, places: places ? { staffConfigured: places.configured } : null,
+  reviews: reviews.enabled ? { googleClientId: config.googleClientId || null, devLogin: config.devLogin } : null,
   traffic: config.traffic, terrain: config.terrain, transit: transit.ready ? transit.info : null, mapillary: config.mapillaryToken || null, categories: Object.entries(QUICK_CATEGORIES).map(([id, c]) => ({ id, label: c.label })), modes: Object.keys(MODES),
 }));
 app.use('/vendor/mapillary', express.static(path.join(path.dirname(fileURLToPath(import.meta.resolve('mapillary-js/package.json'))), 'dist'), { maxAge: '7d' }));

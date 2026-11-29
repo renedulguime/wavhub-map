@@ -97,6 +97,7 @@ const overlays = {
   measure: { type: 'FeatureCollection', features: [] },
   nearby: { type: 'FeatureCollection', features: [] },
   ptroute: { type: 'FeatureCollection', features: [] }, // the selected jeepney / bus route and its stops
+  custom: { type: 'FeatureCollection', features: [] }, // WAVHub's own places
 };
 function addOverlays() {
   for (const [id, data] of Object.entries(overlays)) {
@@ -114,6 +115,15 @@ function addOverlays() {
   add({ id: 'ptroute-line', type: 'line', source: 'ptroute', filter: isLine, layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': ['get', 'colour'], 'line-width': 5 } });
   add({ id: 'ptroute-stop', type: 'circle', source: 'ptroute', filter: isPoint, minzoom: 11, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 2.5, 16, 6], 'circle-color': '#ffffff', 'circle-stroke-color': ['get', 'colour'], 'circle-stroke-width': 2 } });
   add({ id: 'ptroute-stop-label', type: 'symbol', source: 'ptroute', filter: isPoint, minzoom: 14.5, layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 11, 'text-offset': [0, 1], 'text-anchor': 'top', 'text-optional': true }, paint: { 'text-color': '#1b1f24', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 } });
+  // WAVHub's own places: a ringed dot (purple when staff-only) with the name always shown from zoom 12
+  add({ id: 'custom-pt', type: 'circle', source: 'custom', paint: {
+    'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 3.5, 12, 6, 16, 8],
+    'circle-color': ['case', ['get', 'staff'], '#7048e8', '#0f6fff'],
+    'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 5, 1.5, 14, 3],
+  } });
+  add({ id: 'custom-label', type: 'symbol', source: 'custom', minzoom: 11, layout: {
+    'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-max-width': 9, 'text-optional': true,
+  }, paint: { 'text-color': ['case', ['get', 'staff'], '#5f3dc4', '#0a4fc4'], 'text-halo-color': '#ffffff', 'text-halo-width': 1.8 } });
   add({ id: 'measure-line', type: 'line', source: 'measure', paint: { 'line-color': '#e0464a', 'line-width': 2.5, 'line-dasharray': [2, 1] } });
   add({ id: 'measure-pt', type: 'circle', source: 'measure', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#e0464a', 'circle-stroke-width': 2 } });
   add({ id: 'nearby-pt', type: 'circle', source: 'nearby', paint: { 'circle-radius': 7, 'circle-color': '#0f6fff', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
@@ -363,8 +373,9 @@ function renderResults(list, target = resultsEl, onPick = showPlace) {
 
 // ---- saved places and recent searches (kept in this browser only) ----
 const readList = (k) => { try { return JSON.parse(saved(k, '[]')) || []; } catch { return []; } };
-const placeKey = (p) => p.osm || `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
-const slim = (p) => ({ id: p.id, osm: p.osm, name: p.name, address: p.address, category: p.category, type: p.type,
+// ckey = "C<id>" for one of WAVHub's own places; osm = "W123" for OpenStreetMap places
+const placeKey = (p) => p.ckey || p.osm || `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
+const slim = (p) => ({ id: p.id, ckey: p.ckey, osm: p.osm, name: p.name, address: p.address, category: p.category, type: p.type,
   barangay: p.barangay, city: p.city, province: p.province, postcode: p.postcode, lon: p.lon, lat: p.lat, details: p.details });
 const isSaved = (p) => readList('saved').some((s) => placeKey(s) === placeKey(p));
 function toggleSaved(p) {
@@ -427,8 +438,14 @@ const runSearch = debounce(async () => {
       cfg.transit ? api(`/api/transit/search?q=${encodeURIComponent(text)}&limit=5`).then((r) => r.routes).catch(() => []) : [],
     ]);
     if (q.value.trim() !== text) return;
-    lastResults = results;
-    const items = routeHits.length ? [...results, { header: 'Routes' }, ...routeHits.map(routeItem)] : results;
+    // WAVHub's own places come first
+    const ours = searchOwnPlaces(text);
+    lastResults = [...ours, ...results];
+    const items = [
+      ...(ours.length ? [{ header: 'WAVHub places' }, ...ours, ...(results.length ? [{ header: 'Other places' }] : [])] : []),
+      ...results,
+      ...(routeHits.length ? [{ header: 'Routes' }, ...routeHits.map(routeItem)] : []),
+    ];
     renderResults(items, resultsEl, (r) => {
       if (!r.route) return showPlace(r);
       state.routesAt = null;
@@ -472,11 +489,17 @@ function showPlace(p) {
     ['Province', p.province],
     ['ZIP', p.postcode],
   ].filter(([, v]) => v);
+  // one of WAVHub's own places? (look it up fresh: a saved/recent entry may be out of date)
+  const own = p.ckey ? customPlaces.find((c) => c.key === p.ckey) : null;
+  if (own) rows.unshift(['Phone', own.phone], ['Website', own.website], ['Hours', own.hours]);
+  const shown = rows.filter(([, v]) => v);
+  rows.length = 0;
+  rows.push(...shown);
   const box = $('#place');
   box.dataset.key = placeKey(p);
   box.innerHTML = `
     <div class="media" id="place-media"></div>
-    <div class="cat">${esc(prettyCat(p.category) || p.type || '')}</div>
+    <div class="cat">${own ? `<span class="own-tag">WAVHub place</span>${own.category ? ` · ${esc(own.category)}` : ''}${own.visibility === 'staff' ? ' <span class="staff-tag">🔒 staff only</span>' : ''}` : esc(prettyCat(p.category) || p.type || '')}</div>
     <h2>${esc(p.name)}</h2>
     <div class="rating-line hidden" id="place-rating"></div>
     <div class="addr">${esc(p.address || '')}</div>
@@ -509,9 +532,175 @@ function showPlace(p) {
   box.querySelector('[data-a=share]').onclick = () => share(`${location.origin}/?#map=17/${p.lat.toFixed(5)}/${p.lon.toFixed(5)}`, p.name);
   const sv = box.querySelector('[data-a=sv]');
   if (sv) sv.onclick = () => openStreetView(p.lon, p.lat, /^\d{6,}$/.test(d.mapillary || '') ? d.mapillary : null);
+  if (own) {
+    if (own.notes) { const about = $('#place-about'); about.textContent = own.notes; about.classList.remove('hidden'); }
+    if (staffMode) {
+      const edit = el('button', { className: 'btn', textContent: '✎ Edit' });
+      edit.onclick = () => placeForm(own);
+      const del = el('button', { className: 'btn danger', textContent: 'Delete' });
+      del.onclick = async () => {
+        if (!window.confirm(`Delete "${own.name}" from WAVMAP? Its reviews are deleted too.`)) return;
+        try {
+          await api(`/api/places/${own.id}`, { method: 'DELETE' });
+          toast('Place deleted');
+          placeMarker?.remove();
+          box.classList.add('hidden');
+          q.value = '';
+          await loadCustomPlaces();
+        } catch (e) { toast(e.message, 4000); }
+      };
+      box.querySelector('.actions').append(edit, del);
+    }
+  }
   loadPlaceMedia(p);
   loadReviews(p);
 }
+
+// ---------------- WAVHub's own places (added by staff) ----------------
+let customPlaces = []; // every place this browser may see (staff-only ones only after unlocking)
+let staffMode = false;
+let placeCategories = [];
+const ownPlace = (c) => ({ ckey: c.key, name: c.name, address: c.address || '', category: null, type: 'wavhub', lon: c.lon, lat: c.lat, osm: null, tag: '📍' });
+
+async function loadCustomPlaces() {
+  if (!cfg.places) return;
+  try {
+    const r = await api('/api/places');
+    customPlaces = r.places;
+    staffMode = r.staff;
+    placeCategories = r.categories;
+  } catch { return; }
+  setOverlay('custom', {
+    type: 'FeatureCollection',
+    features: customPlaces.map((c) => ({ type: 'Feature', properties: { key: c.key, name: c.name, staff: c.visibility === 'staff' }, geometry: { type: 'Point', coordinates: [c.lon, c.lat] } })),
+  });
+  const link = $('#staff-link');
+  link.classList.remove('hidden');
+  link.textContent = staffMode ? 'Staff on · lock' : 'Staff';
+}
+const placesReady = loadCustomPlaces();
+
+/** Places of ours whose name, category or address contains every word of the query. */
+function searchOwnPlaces(text) {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  return customPlaces
+    .filter((c) => { const hay = `${c.name} ${c.category || ''} ${c.address || ''}`.toLowerCase(); return words.every((w) => hay.includes(w)); })
+    .slice(0, 5).map(ownPlace);
+}
+
+/** Asks for the staff passcode, then runs `next`. */
+function staffUnlock(next) {
+  if (!cfg.places.staffConfigured) return toast('Adding places is not switched on yet: the staff passcode has not been set on the server.', 5000);
+  showSearchView();
+  resultsEl.replaceChildren();
+  const box = $('#place');
+  box.dataset.key = 'staff-unlock';
+  const input = el('input', { type: 'password', placeholder: 'Staff passcode', autocomplete: 'current-password' });
+  const go = el('button', { className: 'btn primary', textContent: 'Unlock' });
+  const cancel = el('button', { className: 'btn', textContent: 'Cancel' });
+  const form = el('form', { className: 'place-form' },
+    el('h2', { textContent: 'Staff mode' }),
+    el('p', { className: 'review-note', textContent: 'Enter the WAVHub staff passcode to add and edit places and to see staff-only places. This browser stays unlocked for 30 days.' }),
+    input, el('div', { className: 'actions' }, go, cancel));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    go.disabled = true;
+    try {
+      await postJson('/auth/staff', { passcode: input.value });
+      await loadCustomPlaces();
+      toast('Staff mode unlocked');
+      box.classList.add('hidden');
+      next?.();
+    } catch (err) { toast(err.message, 4000); go.disabled = false; input.select(); }
+  };
+  cancel.onclick = (e) => { e.preventDefault(); box.classList.add('hidden'); };
+  box.replaceChildren(form);
+  box.classList.remove('hidden');
+  input.focus();
+}
+$('#staff-link').onclick = async (e) => {
+  e.preventDefault();
+  if (!staffMode) return staffUnlock();
+  await postJson('/auth/staff/logout').catch(() => {});
+  await loadCustomPlaces();
+  $('#place').classList.add('hidden');
+  toast('Staff mode locked. Staff-only places are hidden again.');
+};
+
+/** The add / edit form. `existing` is one of customPlaces, or {lon, lat} for a new place. */
+async function placeForm(existing) {
+  if (!staffMode) return staffUnlock(() => placeForm(existing));
+  const isNew = !existing.id;
+  showSearchView();
+  resultsEl.replaceChildren();
+  clearNearby();
+  let { lon, lat } = existing;
+  placeMarker?.remove();
+  placeMarker = new maplibregl.Marker({ element: pin('red'), draggable: true }).setLngLat([lon, lat]).addTo(map);
+  if (map.getZoom() < 16) map.flyTo({ center: [lon, lat], zoom: 17 });
+
+  const field = (label, node) => el('label', { className: 'pf' }, el('span', { textContent: label }), node);
+  const name = el('input', { value: existing.name || '', maxLength: 120, required: true, placeholder: 'e.g. WAVHub Makati Office' });
+  const category = el('select', {}, el('option', { value: '', textContent: '— choose —' }), ...placeCategories.map((c) => el('option', { value: c, textContent: c, selected: existing.category === c })));
+  const address = el('input', { value: existing.address || '', maxLength: 300, placeholder: 'Street, barangay, city' });
+  const phone = el('input', { value: existing.phone || '', maxLength: 60, inputMode: 'tel' });
+  const website = el('input', { value: existing.website || '', maxLength: 300, placeholder: 'https://' });
+  const hours = el('input', { value: existing.hours || '', maxLength: 200, placeholder: 'e.g. Mon–Fri 9:00–18:00' });
+  const notes = el('textarea', { value: existing.notes || '', maxLength: 1000, rows: 3, placeholder: 'Anything staff should know' });
+  const vis = (value, text, hint) => {
+    const input = el('input', { type: 'radio', name: 'pf-vis', value, checked: (existing.visibility || 'public') === value });
+    return el('label', { className: 'pf-radio' }, input, el('span', {}, el('b', { textContent: text }), el('small', { textContent: hint })));
+  };
+  const coords = el('div', { className: 'review-note' });
+  const showCoords = () => { coords.textContent = `Location: ${lat.toFixed(6)}, ${lon.toFixed(6)} — drag the red pin to adjust.`; };
+  showCoords();
+  placeMarker.on('dragend', () => { ({ lng: lon, lat } = placeMarker.getLngLat()); showCoords(); });
+
+  const save = el('button', { className: 'btn primary', textContent: isNew ? 'Add place' : 'Save changes' });
+  const cancel = el('button', { className: 'btn', textContent: 'Cancel', type: 'button' });
+  const form = el('form', { className: 'place-form' },
+    el('h2', { textContent: isNew ? 'Add a WAVHub place' : `Edit ${existing.name}` }),
+    field('Name', name), field('Type', category), field('Address', address), field('Phone', phone),
+    field('Website', website), field('Hours', hours), field('Notes', notes),
+    el('div', { className: 'pf' }, el('span', { textContent: 'Who can see it' }),
+      vis('public', 'Everyone', 'Shown on the map and in search for all visitors'),
+      vis('staff', 'Staff only', 'Only after unlocking with the staff passcode')),
+    coords, el('div', { className: 'actions' }, save, cancel));
+  const box = $('#place');
+  box.dataset.key = 'place-form';
+  box.replaceChildren(form);
+  box.classList.remove('hidden');
+  name.focus();
+
+  // a new place starts with the address of where the pin was dropped
+  if (isNew) {
+    api(`/api/reverse?lon=${lon}&lat=${lat}`).then((r) => {
+      if (!address.value && box.dataset.key === 'place-form') address.value = [r.street || (r.type === 'street' ? r.name : ''), r.barangay, r.city, r.province].filter(Boolean).join(', ');
+    }).catch(() => {});
+  }
+  cancel.onclick = () => { placeMarker?.remove(); box.classList.add('hidden'); if (!isNew) showPlace(ownPlace(existing)); };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    save.disabled = true;
+    const body = {
+      name: name.value, category: category.value, address: address.value, phone: phone.value, website: website.value,
+      hours: hours.value, notes: notes.value, lon, lat, visibility: form.querySelector('input[name=pf-vis]:checked').value,
+    };
+    try {
+      const r = await postJson(isNew ? '/api/places' : `/api/places/${existing.id}`, body, isNew ? 'POST' : 'PUT');
+      await loadCustomPlaces();
+      toast(isNew ? 'Place added' : 'Place updated');
+      showPlace(ownPlace(r.place));
+    } catch (err) { toast(err.message, 4000); save.disabled = false; }
+  };
+}
+map.on('click', 'custom-pt', (e) => {
+  const c = customPlaces.find((x) => x.key === e.features[0].properties.key);
+  if (c && !state.measuring && $('#view-route').classList.contains('hidden')) showPlace(ownPlace(c));
+});
+map.on('mouseenter', 'custom-pt', () => { if (!state.measuring) map.getCanvas().style.cursor = 'pointer'; });
+map.on('mouseleave', 'custom-pt', () => { if (!state.measuring) map.getCanvas().style.cursor = ''; });
 
 // ---------------- reviews and ratings ----------------
 // Anyone can read them. Writing needs a Google sign-in; the server keeps only the name and photo.
@@ -1207,6 +1396,7 @@ function openCtx(e) {
   item('Directions from here', async () => openDirections({ ...at, label: await labelFor(lng, lat) }, null));
   item('Directions to here', async () => openDirections(null, { ...at, label: await labelFor(lng, lat) }));
   item('Reachable area from here', () => isochrone(at));
+  if (cfg.places) item('Add a WAVHub place here', () => placeForm({ lon: lng, lat }));
   if (cfg.transit) item('Jeep & bus routes here', () => showRoutesAt(lng, lat));
   if (cfg.mapillary) item('Street view here', () => openStreetView(lng, lat));
   item('Measure distance from here', () => { startMeasure(); addMeasurePoint([lng, lat]); });
@@ -1233,6 +1423,8 @@ map.on('click', async (e) => {
   if (state.measuring) return addMeasurePoint(e.lngLat.toArray());
   // a click on a street-view coverage line opens the photo viewer (handled above), nothing else
   if (map.getLayer('sv-seq') && map.queryRenderedFeatures(e.point, { layers: ['sv-seq'] }).length) return;
+  // one of our own places was clicked (handled by its own layer handler)
+  if (map.getLayer('custom-pt') && map.queryRenderedFeatures(e.point, { layers: ['custom-pt'] }).length) return;
   // likewise a click on the jeepney / bus network lists the routes there (handled above)
   if (map.getLayer('pt-line') && $('#view-route').classList.contains('hidden') && map.queryRenderedFeatures(e.point, { layers: ['pt-line'] }).length) return;
   if (!$('#view-route').classList.contains('hidden')) {

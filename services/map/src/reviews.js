@@ -16,7 +16,7 @@ const SESSION_COOKIE = 'wavmap_session';
 const SESSION_DAYS = 30;
 const MAX_TEXT = 1000;
 const MAX_POSTS_PER_DAY = 20;
-const PLACE_KEY = /^([NWR]\d{1,15}|-?\d{1,2}\.\d{5},-?\d{1,3}\.\d{5})$/; // OSM id, or "lat,lon" for unnamed points
+const PLACE_KEY = /^([NWRC]\d{1,15}|-?\d{1,2}\.\d{5},-?\d{1,3}\.\d{5})$/; // OSM id, C<id> for a WAVHub place, or "lat,lon" for unnamed points
 const GOOGLE_CERTS = 'https://www.googleapis.com/oauth2/v3/certs';
 const GOOGLE_ISSUERS = new Set(['accounts.google.com', 'https://accounts.google.com']);
 
@@ -432,5 +432,7 @@ export function registerReviews(app, config, { devLogin = false } = {}) {
   });
 
   const stats = () => db.prepare("SELECT COUNT(*) AS reviews, (SELECT COUNT(*) FROM user) AS users FROM review WHERE status = 'visible'").get();
-  return { enabled: true, canPost: !!clientId || devLogin, stats, close: () => db.close() };
+  // shared with places.js, which keeps WAVHub's own places in the same database
+  const ctx = { db, sign, unsign, cookies, sameOrigin, fail };
+  return { enabled: true, canPost: !!clientId || devLogin, stats, ctx, close: () => db.close() };
 }

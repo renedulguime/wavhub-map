@@ -83,6 +83,10 @@
   <h3><span class="m">GET</span><code>/transit/{z}/{x}/{y}.pbf</code> · <code>/transit.json</code></h3>
   <p>Vector tiles of the route network (layer <code>routes</code>; <code>n</code> = number of routes on the segment, <code>k</code> = jeepney, bus, uv, p2p, rail or ferry).</p>
 
+  <h2>WAVHub places</h2>
+  <h3><span class="m">GET</span><code>/api/places</code></h3>
+  <p>WAVHub's own places (offices, branches, client sites). Without the staff cookie only public places are returned. Adding and editing is done on the map: right-click → <em>Add a WAVHub place here</em>, after unlocking with the staff passcode.</p>
+
   <h2>Reviews &amp; ratings</h2>
   <h3><span class="m">GET</span><code>/api/reviews?place=W696123117</code></h3>
   <p>Rating summary and reviews for a place. <code>place</code> is the <code>osm</code> id from search results, or <code>lat,lon</code> with five decimals for a point without one.</p>

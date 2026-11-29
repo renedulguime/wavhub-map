@@ -222,3 +222,18 @@ body.navigating .panel, body.navigating .tools, body.navigating .search-area { d
 .review-meta { color: #e0a100; }
 .avatar { width: 30px; height: 30px; border-radius: 50%; flex: 0 0 30px; display: grid; place-items: center; background: var(--accent); color: #fff; font-weight: 700; object-fit: cover; }
 .review-report { font-size: 12px; padding: 2px 0; color: var(--fg-2); }
+
+/* WAVHub's own places */
+.own-tag { color: var(--accent); font-weight: 700; text-transform: none; }
+.staff-tag { color: #7048e8; font-weight: 600; text-transform: none; }
+.foot-links { display: flex; gap: 12px; white-space: nowrap; }
+.btn.danger { color: #c62828; }
+.place-form { display: grid; gap: 8px; }
+.place-form h2 { margin: 0 0 2px; font-size: 17px; }
+.place-form input:not([type=radio]), .place-form select, .place-form textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--bg); color: var(--fg); font: inherit; }
+.place-form textarea { resize: vertical; }
+.pf { display: grid; gap: 3px; font-size: 12px; color: var(--fg-2); }
+.pf-radio { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--fg); padding: 3px 0; }
+.pf-radio span { display: grid; }
+.pf-radio small { color: var(--fg-2); }
