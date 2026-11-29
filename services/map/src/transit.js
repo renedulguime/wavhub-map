@@ -69,7 +69,7 @@ export class Transit {
   tilejson(baseUrl) {
     return {
       tilejson: '3.0.0', name: 'WAVHub transit routes', scheme: 'xyz',
-      attribution: '© OpenStreetMap contributors',
+      attribution: '', // same source as the base map, which already credits OpenStreetMap
       tiles: [`${baseUrl}/transit/{z}/{x}/{y}.pbf`],
       minzoom: Number(this.meta.minzoom || 5), maxzoom: Number(this.meta.maxzoom || 13),
       vector_layers: [{ id: 'routes', fields: { n: 'Number of routes on this segment', k: 'Top kind: jeepney, bus, uv, p2p, rail, ferry' } }],

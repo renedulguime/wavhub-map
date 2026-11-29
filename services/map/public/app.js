@@ -75,14 +75,22 @@ const map = new maplibregl.Map({
   zoom: hashView ? Number(hashView[1]) : cfg.zoom,
   maxBounds: [[cfg.bounds[0] - 6, cfg.bounds[1] - 5], [cfg.bounds[2] + 6, cfg.bounds[3] + 5]],
   hash: 'map',
-  attributionControl: { compact: true },
+  attributionControl: false,
   pitch: state.buildings3d ? 45 : 0,
 });
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
 const geolocate = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true, showAccuracyCircle: true });
 map.addControl(geolocate, 'top-right');
 map.addControl(new maplibregl.FullscreenControl(), 'top-right');
-map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
+// On a phone the panel is a bottom sheet, so the credits go to the top; on a desktop the panel is on the left.
+const onPhone = matchMedia('(max-width: 640px)').matches;
+map.addControl(new maplibregl.AttributionControl({ compact: true }), onPhone ? 'top-left' : 'bottom-right');
+if (!onPhone) map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
+if (onPhone) map.once('load', () => { const a = document.querySelector('.maplibregl-ctrl-attrib'); a?.classList.remove('maplibregl-compact-show'); a?.removeAttribute('open'); });
+// a thin bar while map data is still coming in (only if it takes a moment)
+let loadTimer = null;
+map.on('dataloading', () => { loadTimer ||= setTimeout(() => $('#loadbar').classList.remove('hidden'), 300); });
+map.on('idle', () => { clearTimeout(loadTimer); loadTimer = null; $('#loadbar').classList.add('hidden'); });
 let userPos = null;
 geolocate.on('geolocate', (e) => { userPos = [e.coords.longitude, e.coords.latitude]; });
 
@@ -239,7 +247,7 @@ const areaFilter = () => ['==', ['get', 'code'], shownArea?.code || ''];
 function applyAreas() {
   for (const l of [...AREA_TILE_LAYERS, 'barangay_label']) for (const id of [`area-${l}`, `area-hl-fill-${l}`, `area-hl-line-${l}`]) if (map.getLayer(id)) map.removeLayer(id);
   if (map.getSource('areas')) map.removeSource('areas');
-  if (!cfg.areas) return;
+  if (!cfg.areas || (!state.boundaries && !shownArea)) return;
   map.addSource('areas', { type: 'vector', url: '/boundaries.json' });
   const firstLabel = map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'wavhub')?.id;
   const onDark = ['dark', 'satellite'].includes(state.theme);
@@ -268,6 +276,7 @@ function applyAreas() {
 map.on('style.load', applyAreas);
 function highlightArea(area) {
   shownArea = area;
+  if (area && !map.getSource('areas')) return applyAreas();
   for (const l of AREA_TILE_LAYERS) for (const id of [`area-hl-fill-${l}`, `area-hl-line-${l}`]) if (map.getLayer(id)) map.setFilter(id, areaFilter());
 }
 const areaPath = (w, skip) => ['barangay', 'citymun', 'province', 'region'].map((k) => w?.[k]).filter((x) => x && x.code !== skip).map((x) => x.name).join(', ');
@@ -321,6 +330,7 @@ async function showArea(code, { fly = true } = {}) {
     ${kids.length ? `<details class="area-kids"><summary>${kids.length} ${kidWord}</summary><ul>${kids.map((k) => `<li><a href="#" data-area="${k.code}">${esc(k.name)}</a>${k.population ? `<span>${n(k.population)}</span>` : ''}</li>`).join('')}</ul></details>` : ''}
     <p class="area-note">${a.bbox ? 'The outline is indicative, not a legal boundary.' : 'No boundary shape is available for this area yet.'} Boundaries: NAMRIA and PSA via OCHA. Codes and population: PSA, PSGC ${esc(cfg.areas?.psgc_release || '')}.</p>`;
   box.classList.remove('hidden');
+  addCardClose(box);
   box.querySelector('[data-a=code]').onclick = () => copy(a.code);
   box.querySelector('[data-a=share]').onclick = () => share(`${location.origin}/?area=${a.code}`, a.name);
   const to = box.querySelector('[data-a=to]');
@@ -485,13 +495,21 @@ const focusParams = () => {
   return c ? `&lon=${c.lng.toFixed(5)}&lat=${c.lat.toFixed(5)}` : '';
 };
 
+let hoverMarker = null;
+function hoverPin(r) {
+  hoverMarker?.remove();
+  hoverMarker = r ? new maplibregl.Marker({ element: pin('gray') }).setLngLat([r.lon, r.lat]).addTo(map) : null;
+}
+const canHover = matchMedia('(hover: hover)').matches;
 function renderResults(list, target = resultsEl, onPick = showPlace) {
+  hoverPin(null);
   target.replaceChildren(...list.map((r, i) => {
     if (r.header) return el('li', { className: 'hdr', textContent: r.header });
     const li = el('li', { role: 'option' });
     li.innerHTML = `<span class="t">${r.tag ? `<span class="tag">${r.tag}</span>` : ''}${esc(r.name)}${r.distance_m != null ? `<span class="d">${fmtDist(r.distance_m)}</span>` : ''}</span>
       <span class="s">${esc([prettyCat(r.category), r.address].filter(Boolean).join(' · '))}</span>`;
-    li.onclick = () => onPick(r, i);
+    li.onclick = () => { hoverPin(null); onPick(r, i); };
+    if (canHover && Number.isFinite(r.lon) && Number.isFinite(r.lat)) { li.onmouseenter = () => hoverPin(r); li.onmouseleave = () => hoverPin(null); }
     return li;
   }));
   decorateRatings(list, target);
@@ -547,9 +565,11 @@ async function showCoords({ lat, lon }) {
   showPlace(place);
 }
 
+const searchDots = (results) => { if (!activeCategory) setOverlay('nearby', { type: 'FeatureCollection', features: results.filter((r) => r.id != null && Number.isFinite(r.lon)).map((r) => ({ type: 'Feature', properties: { name: r.name, id: r.id }, geometry: { type: 'Point', coordinates: [r.lon, r.lat] } })) }); };
 const runSearch = debounce(async () => {
   const text = q.value.trim();
-  if (!text.length) { renderHome(); return; }
+  $('#q-wrap').classList.remove('busy');
+  if (!text.length) { searchDots([]); renderHome(); return; }
   const coords = parseCoords(text);
   if (coords) {
     lastResults = [{ name: `${coords.lat.toFixed(6)}, ${coords.lon.toFixed(6)}`, address: 'Go to these coordinates', coords }];
@@ -557,6 +577,7 @@ const runSearch = debounce(async () => {
     return;
   }
   if (text.length < 2) { resultsEl.replaceChildren(); return; }
+  $('#q-wrap').classList.add('busy');
   try {
     // places, plus jeepney / bus routes whose number, name, end points or operator match
     const [{ results }, routeHits, areaHits] = await Promise.all([
@@ -567,6 +588,8 @@ const runSearch = debounce(async () => {
         : api(`/api/psgc/search?q=${encodeURIComponent(text)}&limit=4`).then((r) => r.areas).catch(() => []),
     ]);
     if (q.value.trim() !== text) return;
+    $('#q-wrap').classList.remove('busy');
+    searchDots(results);
     // WAVHub's own places come first
     const ours = searchOwnPlaces(text);
     lastResults = [...ours, ...results];
@@ -584,13 +607,51 @@ const runSearch = debounce(async () => {
       showRoute(r.id);
     });
     if (!items.length) resultsEl.replaceChildren(el('li', { className: 'note', textContent: 'No results. Try a street, barangay or city name.' }));
-  } catch (e) { toast(e.message); }
+  } catch (e) { $('#q-wrap').classList.remove('busy'); toast(e.message); }
 }, 180);
-q.addEventListener('input', () => { $('#place').classList.add('hidden'); highlightArea(null); runSearch(); });
+const syncClear = () => $('#q-clear').classList.toggle('hidden', !q.value);
+/** Back to the empty search: no card, no pin, no outline. */
+function resetSearch(focus) {
+  q.value = '';
+  syncClear();
+  $('#place').classList.add('hidden');
+  placeMarker?.remove();
+  currentPlace = null;
+  highlightArea(null);
+  clearNearby();
+  resultsEl.replaceChildren();
+  if (focus) q.focus();
+  renderHome();
+}
+$('#q-clear').onclick = () => resetSearch(true);
+q.addEventListener('input', () => { $('#place').classList.add('hidden'); highlightArea(null); syncClear(); runSearch(); });
 q.addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter' || !lastResults[0]) return;
-  if (lastResults[0].coords) showCoords(lastResults[0].coords); else showPlace(lastResults[0]);
+  const items = [...resultsEl.querySelectorAll('li[role=option]')];
+  const at = items.findIndex((li) => li.classList.contains('active'));
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!items.length) return;
+    e.preventDefault();
+    const next = e.key === 'ArrowDown' ? (at + 1) % items.length : at <= 0 ? items.length - 1 : at - 1;
+    items[at]?.classList.remove('active');
+    items[next].classList.add('active');
+    items[next].scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter') {
+    if (at >= 0) return items[at].click();
+    if (!lastResults[0]) return;
+    if (lastResults[0].coords) showCoords(lastResults[0].coords); else showPlace(lastResults[0]);
+  } else if (e.key === 'Escape') {
+    e.stopPropagation();
+    if (q.value || !$('#place').classList.contains('hidden')) resetSearch(true); else q.blur();
+  }
 });
+/** The ✕ in the corner of a place or area card. */
+function addCardClose(box) {
+  const x = el('button', { className: 'place-close', textContent: '✕', title: 'Close' });
+  x.setAttribute('aria-label', 'Close');
+  x.onclick = () => resetSearch(false);
+  box.prepend(x);
+  syncClear();
+}
 // an empty, focused search box offers saved and recent places — but never over a list that is already showing
 q.addEventListener('focus', () => {
   if (!q.value.trim() && $('#place').classList.contains('hidden') && !activeCategory && !resultsEl.children.length) renderHome();
@@ -637,22 +698,25 @@ function showPlace(p) {
     <h2>${esc(p.name)}</h2>
     <div class="rating-line hidden" id="place-rating"></div>
     <div class="addr">${esc(p.address || '')}</div>
-    <p class="about hidden" id="place-about"></p>
-    <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${k === 'Website' ? `<a href="${esc(/^https?:/.test(v) ? v : `https://${v}`)}" target="_blank" rel="noopener">${esc(v)}</a>` : esc(v)}</dd>`).join('')}
-      <dt>Coords</dt><dd>${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}</dd></dl>
-    <div class="official hidden" id="place-official"></div>
     <div class="actions">
       <button class="btn primary" data-a="to">Directions</button>
       <button class="btn" data-a="from">Start here</button>
       <button class="btn${isSaved(p) ? ' saved' : ''}" data-a="save">${isSaved(p) ? '★ Saved' : '☆ Save'}</button>
+      <button class="btn" data-a="share">Share</button>
+    </div>
+    <p class="about hidden" id="place-about"></p>
+    <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${k === 'Website' ? `<a href="${esc(/^https?:/.test(v) ? v : `https://${v}`)}" target="_blank" rel="noopener">${esc(v)}</a>` : esc(v)}</dd>`).join('')}
+      <dt>Coords</dt><dd>${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}</dd></dl>
+    <div class="official hidden" id="place-official"></div>
+    <div class="actions more">
       ${cfg.mapillary ? '<button class="btn" data-a="sv">Street view</button>' : ''}
       <button class="btn" data-a="iso">Reachable area</button>
       <button class="btn" data-a="copy">Copy coords</button>
-      <button class="btn" data-a="share">Share</button>
       ${p.osm ? `<a class="btn" href="https://www.openstreetmap.org/${{ N: 'node', W: 'way', R: 'relation' }[p.osm[0]] || "node"}/${encodeURIComponent(p.osm.slice(1))}" target="_blank" rel="noopener">OSM</a>` : ''}
     </div>
     <section class="reviews hidden" id="place-reviews"></section>`;
   box.classList.remove('hidden');
+  addCardClose(box);
   loadOfficialArea(p, box);
   const at = { lon: p.lon, lat: p.lat, label: p.name };
   box.querySelector('[data-a=to]').onclick = () => openDirections(null, at);
@@ -685,7 +749,7 @@ function showPlace(p) {
           await loadCustomPlaces();
         } catch (e) { toast(e.message, 4000); }
       };
-      box.querySelector('.actions').append(edit, del);
+      box.querySelector('.actions.more').append(edit, del);
     }
   }
   // A pin in the wrong spot: staff can drag it to the right one. Works for places from the map data
@@ -694,12 +758,12 @@ function showPlace(p) {
   if (canMovePin(p)) {
     const move = el('button', { className: 'btn', textContent: '📍 Move pin', title: 'Drag the pin to the correct spot' });
     move.onclick = () => movePin(p);
-    box.querySelector('.actions').append(move);
+    box.querySelector('.actions.more').append(move);
     if (!own && p.pin_corrected) {
       box.querySelector('.addr').append(el('span', { className: 'fix-tag', textContent: ' · pin corrected by WAVHub' }));
       const reset = el('button', { className: 'btn', textContent: 'Reset pin', title: 'Go back to the position from the map data' });
       reset.onclick = () => resetPin(p);
-      box.querySelector('.actions').append(reset);
+      box.querySelector('.actions.more').append(reset);
     }
   }
   loadPlaceMedia(p);
@@ -1305,21 +1369,38 @@ function renderStops() {
       type: 'search', value: s?.label || '', autocomplete: 'off',
       placeholder: i === 0 ? 'Start – search or click the map' : i === state.stops.length - 1 ? 'Destination' : `Stop ${i}`,
     });
+    const mine = { name: 'My location', mine: true, tag: '📍', address: 'Use where you are now' };
+    const setStop = (lon, lat, label) => {
+      state.stops[i] = { lon, lat, label };
+      stopResults.replaceChildren();
+      renderStops();
+      computeRoute();
+    };
+    const pick = (r) => {
+      if (!r.mine) return setStop(r.lon, r.lat, r.name);
+      if (userPos) return setStop(userPos[0], userPos[1], 'My location');
+      if (!navigator.geolocation) return toast('This device cannot share its location');
+      toast('Finding your location…');
+      navigator.geolocation.getCurrentPosition(
+        (pos) => { userPos = [pos.coords.longitude, pos.coords.latitude]; setStop(userPos[0], userPos[1], 'My location'); },
+        () => toast('Could not get your location. Allow location access and try again.', 4000),
+        { enableHighAccuracy: true, timeout: 10000 },
+      );
+    };
     const doSearch = debounce(async () => {
       const text = input.value.trim();
-      if (text.length < 2) return stopResults.replaceChildren();
+      const c = parseCoords(text);
+      if (c) return renderResults([{ name: `${c.lat.toFixed(6)}, ${c.lon.toFixed(6)}`, lon: c.lon, lat: c.lat, address: 'Use these coordinates' }], stopResults, pick);
+      if (text.length < 2) return renderResults([mine], stopResults, pick);
       const { results } = await api(`/api/search?q=${encodeURIComponent(text)}&limit=6${focusParams()}`).catch(() => ({ results: [] }));
-      const opts = results;
-      if (userPos && 'my location'.startsWith(text.toLowerCase())) opts.unshift({ name: 'My location', lon: userPos[0], lat: userPos[1], address: '' });
-      renderResults(opts, stopResults, (r) => {
-        state.stops[i] = { lon: r.lon, lat: r.lat, label: r.name };
-        stopResults.replaceChildren();
-        renderStops();
-        computeRoute();
-      });
+      if (input.value.trim() !== text) return;
+      const opts = [...searchOwnPlaces(text), ...results];
+      if ('my location'.startsWith(text.toLowerCase())) opts.unshift(mine);
+      renderResults(opts, stopResults, pick);
+      if (!opts.length) stopResults.replaceChildren(el('li', { className: 'note', textContent: 'No results. Try another name, or click the map.' }));
     }, 180);
     input.addEventListener('input', doSearch);
-    input.addEventListener('focus', () => { state.pickIndex = i; });
+    input.addEventListener('focus', () => { state.pickIndex = i; if (!input.value.trim()) renderResults([mine], stopResults, pick); else input.select(); });
     const row = el('div', { className: 'stop' }, el('i', { className: 'dot' }), input);
     if (state.stops.length > 2 && i > 0 && i < state.stops.length - 1) {
       const rm = el('button', { className: 'icon-btn', textContent: '✕', title: 'Remove stop' });
@@ -1822,13 +1903,25 @@ document.addEventListener('keydown', (e) => {
   if (e.key === '/' && document.activeElement !== q) { e.preventDefault(); q.focus(); }
 });
 
+for (const row of [$('#chips'), $('#modes')]) {
+  row.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || row.scrollWidth <= row.clientWidth) return;
+    row.scrollLeft += e.deltaY;
+    e.preventDefault();
+  }, { passive: false });
+}
+$('#about-link').onclick = (e) => { e.preventDefault(); $('#data-info').classList.toggle('hidden'); };
+document.querySelector('.brand').addEventListener('click', (e) => {
+  if (innerWidth <= 640 && !e.target.closest('#panel-toggle')) $('#panel-toggle').click();
+});
+
 // ---------------- data status ----------------
 api('/api/status').then((s) => {
   const parts = [];
   if (s.search?.osm_data) parts.push(`OSM data ${s.search.osm_data.slice(0, 10)}`);
   if (s.search?.places) parts.push(`${Number(s.search.places).toLocaleString()} places`);
   parts.push(s.routing?.ok ? 'routing on' : 'routing off');
-  $('#data-info').textContent = parts.join(' · ');
+  $('#data-info').textContent = `${cfg.brand} · ${parts.join(' · ')} · map data © OpenStreetMap contributors`;
 }).catch(() => {});
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

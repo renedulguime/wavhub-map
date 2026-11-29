@@ -76,7 +76,7 @@ export class Areas {
     return {
       tilejson: '3.0.0', name: 'Philippine administrative boundaries (PSGC)', scheme: 'xyz',
       tiles: [`${baseUrl}/boundaries/{z}/{x}/{y}.pbf`], minzoom: this.info.minzoom, maxzoom: this.info.maxzoom,
-      bounds: [116.0, 4.2, 127.0, 21.5], attribution: this.meta.attribution,
+      bounds: [116.0, 4.2, 127.0, 21.5], attribution: 'Boundaries: NAMRIA, PSA via OCHA',
       vector_layers: ['region', 'province', 'citymun', 'barangay', 'barangay_label'].map((id) => ({ id, fields: { code: 'String', name: 'String', level: 'String' } })),
     };
   }

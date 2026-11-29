@@ -258,3 +258,61 @@ body.navigating .panel, body.navigating .tools, body.navigating .search-area { d
 /* while a pin is being moved the panel and tools step aside so the pin can be reached */
 body.moving-pin .panel, body.moving-pin .tools, body.moving-pin .search-area { display: none; }
 .fix-tag { color: var(--accent); font-size: 12px; }
+
+/* ---- search box ---- */
+.q-wrap { position: relative; flex: 1; min-width: 0; display: flex; }
+.q-wrap input { padding-left: 36px; padding-right: 34px; }
+.q-wrap input::-webkit-search-cancel-button { display: none; }
+.q-icon { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--fg-2); pointer-events: none; }
+.q-wrap.busy .q-icon { animation: q-pulse 0.9s ease-in-out infinite; color: var(--accent); }
+@keyframes q-pulse { 50% { opacity: 0.25; } }
+.q-clear { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; border: 0; border-radius: 50%;
+  background: transparent; color: var(--fg-2); font-size: 13px; }
+.q-clear:hover { background: var(--line); color: var(--fg); }
+.results li.active { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* ---- chip rows: fade at the edge shows there is more to scroll ---- */
+.chips, .modes { padding-right: 26px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 30px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 30px), transparent); }
+
+/* ---- place and area cards ---- */
+.place { position: relative; }
+.place-close { position: absolute; top: 6px; right: 6px; z-index: 2; width: 28px; height: 28px; border: 0; border-radius: 50%;
+  background: var(--bg); color: var(--fg-2); font-size: 13px; box-shadow: 0 1px 4px rgba(16, 24, 40, 0.18); }
+.place-close:hover { color: var(--fg); }
+.place h2, .place .cat { padding-right: 30px; }
+.place .actions:not(.more) .btn { flex: 1 1 auto; text-align: center; font-weight: 600; }
+.place .actions.more { margin-top: 6px; gap: 4px; }
+.place .actions.more .btn { border-color: transparent; background: transparent; color: var(--accent); padding: 4px 8px; font-size: 13px; text-decoration: none; }
+.place .actions.more .btn:hover { background: var(--bg); }
+.place .actions.more .btn.danger { color: #c62828; }
+.btn:focus-visible, .chip:focus-visible, .mode:focus-visible, .tool:focus-visible, .icon-btn:focus-visible, .link-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- panel footer: quiet by default ---- */
+.panel-foot { flex-wrap: wrap; justify-content: flex-end; }
+.panel-foot #data-info { flex: 1 1 100%; order: 2; }
+.pop-sub { margin-top: 10px; font-size: 12px; color: var(--fg-2); font-weight: 600; }
+
+/* ---- loading bar ---- */
+.loadbar { position: absolute; top: 0; left: 0; right: 0; height: 3px; z-index: 6; overflow: hidden; pointer-events: none; }
+.loadbar::before { content: ''; position: absolute; top: 0; bottom: 0; width: 35%; background: var(--accent); border-radius: 2px; animation: loadbar 1.1s ease-in-out infinite; }
+@keyframes loadbar { from { left: -35%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .loadbar::before, .q-wrap.busy .q-icon { animation: none; } .loadbar::before { width: 100%; left: 0; opacity: 0.5; } }
+
+/* ---- phones ---- */
+@media (max-width: 640px) {
+  .panel::before { content: ''; display: block; width: 38px; height: 4px; border-radius: 2px; background: var(--line); margin: 7px auto 0; flex: 0 0 auto; }
+  .brand { padding-top: 4px; cursor: pointer; }
+  .search-row input, .stop input { font-size: 16px; } /* smaller text makes iPhones zoom the page on focus */
+  .btn, .chip, .mode { min-height: 36px; }
+  .place .actions.more .btn { min-height: 34px; }
+  .tool { width: 42px; height: 42px; }
+  .traffic-legend { top: 44px; }
+  .panel { padding-bottom: env(safe-area-inset-bottom); }
+}
+
+.place .actions:not(.more) { margin-bottom: 10px; }
+@media (max-width: 640px) { .maplibregl-ctrl-top-left .maplibregl-ctrl-attrib { max-width: calc(100vw - 76px); } }
+/* a card is open: the category chips make room for it */
+#view-search:has(#place:not(.hidden)) .chips { display: none; }
+#view-search:has(#place:not(.hidden)) .place { margin-top: 8px; }
+@media (max-width: 640px) { .place .media img, .place .media { max-height: 120px; } }
