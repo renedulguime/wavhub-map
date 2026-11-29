@@ -102,6 +102,8 @@ app.use('/auth', rateLimit);
 const reviews = registerReviews(app, config, { devLogin: config.devLogin });
 // WAVHub's own places (added by staff) live in the same database
 const places = reviews.enabled ? registerPlaces(app, config, reviews.ctx) : null;
+// positions corrected by staff ("Move pin") override the map data's in all place results
+const fixed = (results) => (places ? places.applyFixes(results) : results);
 
 // ---------- tiles ----------
 app.get('/tiles.json', (req, res) => {
@@ -176,14 +178,14 @@ app.get('/api/search', (req, res) => {
   if (!search.ready) return res.status(503).json({ error: 'Search index not loaded yet' });
   const focus = lonLat(req.query.lon, req.query.lat);
   const limit = num(req.query.limit, 1, 50) || 10;
-  res.json({ query: q, results: search.search(q.slice(0, 200), { limit, focus }) });
+  res.json({ query: q, results: fixed(search.search(q.slice(0, 200), { limit, focus })) });
 });
 
 app.get('/api/reverse', (req, res) => {
   const p = lonLat(req.query.lon, req.query.lat);
   if (!p) return bad(res, 'lon and lat required');
   if (!search.ready) return res.status(503).json({ error: 'Search index not loaded yet' });
-  const r = search.reverse(p[0], p[1]);
+  const r = fixed(search.reverse(p[0], p[1]));
   r ? res.json(r) : res.status(404).json({ error: 'Nothing found near this point' });
 });
 
@@ -196,7 +198,7 @@ app.get('/api/nearby', (req, res) => {
   if (!/^[a-z_]{2,40}$/.test(category)) return bad(res, 'category required (see /api/categories)');
   if (!search.ready) return res.status(503).json({ error: 'Search index not loaded yet' });
   const radius = num(req.query.radius, 100, 50000) || 3000;
-  res.json({ category, radius_m: radius, results: search.nearby(p[0], p[1], category, { radius, limit: num(req.query.limit, 1, 100) || 25 }) });
+  res.json({ category, radius_m: radius, results: fixed(search.nearby(p[0], p[1], category, { radius, limit: num(req.query.limit, 1, 100) || 25 })) });
 });
 
 // ---------- public transport routes ----------
@@ -241,7 +243,7 @@ app.get('/api/transit/search', (req, res) => {
 });
 
 app.get('/api/place/:id', (req, res) => {
-  const r = search.ready && search.get(Number(req.params.id));
+  const r = search.ready && fixed(search.get(Number(req.params.id)));
   r ? res.json(r) : res.sendStatus(404);
 });
 

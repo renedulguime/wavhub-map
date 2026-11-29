@@ -237,3 +237,11 @@ body.navigating .panel, body.navigating .tools, body.navigating .search-area { d
 .pf-radio { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--fg); padding: 3px 0; }
 .pf-radio span { display: grid; }
 .pf-radio small { color: var(--fg-2); }
+
+/* move a pin */
+.move-bar { position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); z-index: 9; width: min(360px, calc(100% - 24px));
+  display: grid; gap: 6px; padding: 10px 12px; border: 2px solid var(--accent); border-radius: 12px; background: var(--bg); color: var(--fg); box-shadow: var(--shadow); }
+.move-note { color: var(--fg-2); font-size: 13px; }
+/* while a pin is being moved the panel and tools step aside so the pin can be reached */
+body.moving-pin .panel, body.moving-pin .tools, body.moving-pin .search-area { display: none; }
+.fix-tag { color: var(--accent); font-size: 12px; }

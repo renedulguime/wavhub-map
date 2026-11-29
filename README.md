@@ -19,6 +19,7 @@ servers — no Google Maps, no Mapbox, no per-request fees.
 | Jeepney, bus, UV Express, P2P, train and ferry routes: network layer, "which routes pass here?", route details with stops, route search | Own route data (`transit.db`, built by `tools/transit` from OSM route relations) |
 | Reviews and ratings: Google sign-in, one review per person per place, report button, admin moderation page (`/admin`) | Own database (`reviews.db` on a Railway volume) |
 | WAVHub's own places (offices, branches, client sites): staff add and edit them on the map; each is public or staff-only; searchable and reviewable | Own database (same volume as the reviews) |
+| Pin corrections: staff drag the pin of any place to the right spot ("Move pin"); search, place cards and directions then use it; "Reset pin" undoes it | Own database (same volume as the reviews) |
 | Developer API + drop-in MapLibre style URLs for web, Android, iOS, Flutter | See `/docs` on the running server |
 
 ## How it fits together

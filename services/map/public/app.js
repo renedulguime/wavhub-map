@@ -375,7 +375,7 @@ function renderResults(list, target = resultsEl, onPick = showPlace) {
 const readList = (k) => { try { return JSON.parse(saved(k, '[]')) || []; } catch { return []; } };
 // ckey = "C<id>" for one of WAVHub's own places; osm = "W123" for OpenStreetMap places
 const placeKey = (p) => p.ckey || p.osm || `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
-const slim = (p) => ({ id: p.id, ckey: p.ckey, osm: p.osm, name: p.name, address: p.address, category: p.category, type: p.type,
+const slim = (p) => ({ id: p.id, ckey: p.ckey, osm: p.osm, pin_corrected: p.pin_corrected, name: p.name, address: p.address, category: p.category, type: p.type,
   barangay: p.barangay, city: p.city, province: p.province, postcode: p.postcode, lon: p.lon, lat: p.lat, details: p.details });
 const isSaved = (p) => readList('saved').some((s) => placeKey(s) === placeKey(p));
 function toggleSaved(p) {
@@ -466,6 +466,7 @@ q.addEventListener('focus', () => {
 });
 
 function showPlace(p) {
+  endMovePin();
   resultsEl.replaceChildren();
   clearNearby();
   clearRoute();
@@ -475,7 +476,8 @@ function showPlace(p) {
   placeMarker?.remove();
   placeMarker = new maplibregl.Marker({ element: pin('red') }).setLngLat([p.lon, p.lat]).addTo(map);
   const zoom = { state: 8, county: 10, city: 12, district: 14, locality: 14 }[p.type] || 17;
-  map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), zoom), speed: 1.6 });
+  // on a phone the panel covers the lower part of the map: show the pin in the visible upper part
+  map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), zoom), speed: 1.6, offset: innerWidth <= 640 ? [0, -Math.round(innerHeight * 0.22)] : [0, 0] });
   const d = p.details || {};
   const rows = [
     ['Phone', d.phone || d['contact:phone']],
@@ -552,8 +554,78 @@ function showPlace(p) {
       box.querySelector('.actions').append(edit, del);
     }
   }
+  // A place from the map data whose pin is in the wrong spot: staff can drag it to the right one.
+  if (!own && cfg.places && /^[NWR]\d+$/.test(p.osm || '')) {
+    const move = el('button', { className: 'btn', textContent: '📍 Move pin', title: 'Drag the pin to the correct spot' });
+    move.onclick = () => movePin(p);
+    box.querySelector('.actions').append(move);
+    if (p.pin_corrected) {
+      box.querySelector('.addr').append(el('span', { className: 'fix-tag', textContent: ' · pin corrected by WAVHub' }));
+      const reset = el('button', { className: 'btn', textContent: 'Reset pin', title: 'Go back to the position from the map data' });
+      reset.onclick = () => resetPin(p);
+      box.querySelector('.actions').append(reset);
+    }
+  }
   loadPlaceMedia(p);
   loadReviews(p);
+}
+
+// ---------------- move a place's pin (staff) ----------------
+/** Saved and recent entries on this device keep their own copy of the position: keep them in step. */
+function updateStoredPosition(p, lon, lat, corrected) {
+  for (const list of ['saved', 'recent']) {
+    const items = readList(list);
+    let changed = false;
+    for (const it of items) if (placeKey(it) === placeKey(p)) { it.lon = lon; it.lat = lat; it.pin_corrected = corrected; changed = true; }
+    if (changed) save(list, JSON.stringify(items));
+  }
+}
+function movePin(p) {
+  if (!staffMode) return staffUnlock(() => { showPlace(p); movePin(p); });
+  endMovePin();
+  placeMarker?.remove();
+  placeMarker = new maplibregl.Marker({ element: pin('red'), draggable: true }).setLngLat([p.lon, p.lat]).addTo(map);
+  // The controls float over the map and the panel gets out of the way: on a phone the panel would
+  // otherwise sit on top of the very pin that has to be dragged.
+  document.body.classList.add('moving-pin');
+  map.easeTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 17), duration: 400 });
+  let { lon, lat } = p;
+  const info = el('div', { className: 'move-note', textContent: 'Drag the red pin to the correct spot, then save.' });
+  const saveBtn = el('button', { className: 'btn primary', textContent: 'Save position', disabled: true });
+  const cancel = el('button', { className: 'btn', textContent: 'Cancel' });
+  placeMarker.on('dragend', () => {
+    ({ lng: lon, lat } = placeMarker.getLngLat());
+    const moved = Math.round(metersBetween([p.lon, p.lat], [lon, lat]));
+    info.textContent = `Moved ${moved} m. Save to keep it here.`;
+    saveBtn.disabled = moved < 1;
+  });
+  cancel.onclick = () => { endMovePin(); showPlace(p); };
+  saveBtn.onclick = async () => {
+    saveBtn.disabled = true;
+    try {
+      await postJson(`/api/place-fixes/${p.osm}`, { lon, lat, old_lon: p.lon, old_lat: p.lat, name: p.name }, 'PUT');
+      updateStoredPosition(p, lon, lat, true);
+      endMovePin();
+      toast('Pin moved. WAVMAP now uses this position.');
+      showPlace({ ...p, lon, lat, pin_corrected: true });
+    } catch (e) { toast(e.message, 4000); saveBtn.disabled = false; }
+  };
+  document.body.append(el('div', { className: 'move-bar', id: 'move-bar' }, el('b', { textContent: `Move the pin of ${p.name}` }), info, el('div', { className: 'actions' }, saveBtn, cancel)));
+}
+function endMovePin() {
+  $('#move-bar')?.remove();
+  document.body.classList.remove('moving-pin');
+}
+async function resetPin(p) {
+  if (!staffMode) return staffUnlock(() => showPlace(p));
+  if (!window.confirm(`Put the pin of "${p.name}" back where the map data has it?`)) return;
+  try {
+    const r = await api(`/api/place-fixes/${p.osm}`, { method: 'DELETE' });
+    const back = r.original || { lon: p.lon, lat: p.lat };
+    updateStoredPosition(p, back.lon, back.lat, false);
+    toast('Pin reset to the original position');
+    showPlace({ ...p, lon: back.lon, lat: back.lat, pin_corrected: false });
+  } catch (e) { toast(e.message, 4000); }
 }
 
 // ---------------- WAVHub's own places (added by staff) ----------------

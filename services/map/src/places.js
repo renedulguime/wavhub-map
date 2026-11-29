@@ -126,5 +126,62 @@ export function registerPlaces(app, config, ctx) {
     res.json({ ok: true });
   });
 
-  return { configured, stats: () => { const c = q.counts.get(); return { places: c.total, public: c.public || 0 }; } };
+  // ---------- pin corrections for OpenStreetMap places ----------
+  // OSM sometimes has a place's point in the wrong spot. Staff can drag the pin to the right one;
+  // the corrected position then replaces OSM's in search results, place cards and directions.
+  // (The name printed on the map itself comes from the map tiles and only moves when OSM is fixed.)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS place_fix (
+      osm TEXT PRIMARY KEY,           -- N123 / W123 / R123
+      lon REAL NOT NULL, lat REAL NOT NULL,
+      old_lon REAL, old_lat REAL, name TEXT, updated_at TEXT NOT NULL
+    );
+  `);
+  const fq = {
+    all: db.prepare('SELECT osm, lon, lat FROM place_fix'),
+    upsert: db.prepare(`INSERT INTO place_fix (osm, lon, lat, old_lon, old_lat, name, updated_at) VALUES (?,?,?,?,?,?,?)
+      ON CONFLICT(osm) DO UPDATE SET lon = excluded.lon, lat = excluded.lat, name = excluded.name, updated_at = excluded.updated_at`),
+    del: db.prepare('DELETE FROM place_fix WHERE osm = ?'),
+    one: db.prepare('SELECT * FROM place_fix WHERE osm = ?'),
+  };
+  // kept in memory: it is consulted for every search result
+  let fixes = new Map(fq.all.all().map((f) => [f.osm, f]));
+  const reloadFixes = () => { fixes = new Map(fq.all.all().map((f) => [f.osm, f])); };
+
+  /** Replaces the position of any result that has a correction. Accepts one result or a list. */
+  function applyFixes(results) {
+    if (!fixes.size || !results) return results;
+    const fix = (r) => {
+      const f = r && r.osm && fixes.get(r.osm);
+      return f ? { ...r, lon: f.lon, lat: f.lat, pin_corrected: true } : r;
+    };
+    return Array.isArray(results) ? results.map(fix) : fix(results);
+  }
+
+  app.put('/api/place-fixes/:osm', sameOrigin, needStaff, (req, res) => {
+    const osm = String(req.params.osm);
+    const lon = Number(req.body?.lon), lat = Number(req.body?.lat);
+    if (!/^[NWR]\d{1,15}$/.test(osm)) return fail(res, 400, 'Only places from the map data can be moved this way');
+    if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lon) > 180 || Math.abs(lat) > 90) return fail(res, 400, 'The location is not valid');
+    const before = fq.one.get(osm);
+    const oldLon = before ? before.old_lon : Number(req.body?.old_lon);
+    const oldLat = before ? before.old_lat : Number(req.body?.old_lat);
+    fq.upsert.run(osm, Math.round(lon * 1e6) / 1e6, Math.round(lat * 1e6) / 1e6,
+      Number.isFinite(oldLon) ? oldLon : null, Number.isFinite(oldLat) ? oldLat : null, clean(req.body?.name, 200) || null, new Date().toISOString());
+    reloadFixes();
+    res.json({ ok: true, fix: fixes.get(osm) });
+  });
+
+  app.delete('/api/place-fixes/:osm', sameOrigin, needStaff, (req, res) => {
+    const before = fq.one.get(String(req.params.osm));
+    if (!before) return fail(res, 404, 'This place has no pin correction');
+    fq.del.run(before.osm);
+    reloadFixes();
+    res.json({ ok: true, original: before.old_lon != null ? { lon: before.old_lon, lat: before.old_lat } : null });
+  });
+
+  return {
+    configured, applyFixes,
+    stats: () => { const c = q.counts.get(); return { places: c.total, public: c.public || 0, pin_corrections: fixes.size }; },
+  };
 }
