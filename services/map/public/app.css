@@ -316,3 +316,7 @@ body.moving-pin .panel, body.moving-pin .tools, body.moving-pin .search-area { d
 #view-search:has(#place:not(.hidden)) .chips { display: none; }
 #view-search:has(#place:not(.hidden)) .place { margin-top: 8px; }
 @media (max-width: 640px) { .place .media img, .place .media { max-height: 120px; } }
+/* slim scrollbars inside the panel */
+.view, .area-kids ul, .popover { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.route-actions .opt { font-size: 12.5px; gap: 4px; }
+.route-actions { gap: 4px 10px; }
