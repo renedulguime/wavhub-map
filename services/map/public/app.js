@@ -480,7 +480,7 @@ function closeStreetView() {
   state.svOpen = false;
   applyStreetCoverage();
 }
-$('#sv-close').onclick = closeStreetView;
+$('#sv-close').onclick = $('#sv-x').onclick = closeStreetView;
 
 /** Green lines where street-level photos exist; shown while street view is open or when switched on. */
 function applyStreetCoverage() {
