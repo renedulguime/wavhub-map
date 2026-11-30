@@ -1710,6 +1710,8 @@ function bearingTo(a, b) {
 function speak(text) {
   const nav = state.nav;
   if (!nav || nav.muted || !text || !('speechSynthesis' in window)) return;
+  if (nav.lastSaid && nav.lastSaid.text === text && Date.now() - nav.lastSaid.at < 30000) return;
+  nav.lastSaid = { text, at: Date.now() };
   try {
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
@@ -1821,8 +1823,13 @@ async function onNavPosition(lon, lat, heading, accuracy = 10) {
   }
 
   // left the route? after three fixes in a row more than 60 m away, ask for a new route from here
-  nav.offRoute = metersToRoute(pos, nav.route.geometry.coordinates) > Math.max(60, accuracy || 0) ? nav.offRoute + 1 : 0;
-  if (nav.offRoute >= 3) {
+  const limit = Math.max(60, accuracy || 0);
+  const away = metersToRoute(pos, nav.route.geometry.coordinates);
+  if (nav.slack == null) nav.slack = away > limit ? away + 40 : 0; // first fix on this route: how far from the road we start
+  else if (away <= limit) nav.slack = 0; // on the route now: the normal rule applies from here on
+  nav.offRoute = away > Math.max(limit, nav.slack) ? nav.offRoute + 1 : 0;
+  // ...and never ask for a new route more often than every 15 seconds
+  if (nav.offRoute >= 3 && Date.now() - (nav.reroutedAt || 0) > 15000) {
     nav.rerouting = true;
     renderNav(null);
     speak('Rerouting');
@@ -1833,6 +1840,8 @@ async function onNavPosition(lon, lat, heading, accuracy = 10) {
     const fresh = state.routes[0];
     nav.rerouting = false;
     nav.offRoute = 0;
+    nav.slack = null; // measured again on the next fix, for the new route
+    nav.reroutedAt = Date.now();
     if (fresh) { nav.route = fresh; nav.idx = 0; nav.announced.clear(); speak(fresh.steps[0].verbal || fresh.steps[0].instruction); }
     renderNav(null);
     return;
