@@ -859,10 +859,19 @@ const ownPlace = (c) => ({ ckey: c.key, name: c.name, address: c.address || '', 
 async function loadCustomPlaces() {
   if (!cfg.places) return;
   try {
-    const r = await api('/api/places');
-    customPlaces = r.places;
-    staffMode = r.staff;
-    placeCategories = r.categories;
+    // a browser we have not seen before: one tiny question settles which list it gets from now on
+    if (saved('staff', null) === null) save('staff', (await api('/auth/staff').catch(() => ({}))).staff ? '1' : '0');
+    if (saved('staff', '0') !== '1' && cfg.places.version) {
+      customPlaces = (await api(`/places.json?v=${cfg.places.version}`)).places;
+      staffMode = false;
+      placeCategories = cfg.places.categories || [];
+    } else {
+      const r = await api('/api/places');
+      customPlaces = r.places;
+      staffMode = r.staff;
+      placeCategories = r.categories;
+      save('staff', r.staff ? '1' : '0'); // remembered so the next visit knows which list to ask for
+    }
   } catch { return; }
   drawOwnPlaces();
   if (browsing) renderBrowse();
@@ -995,6 +1004,7 @@ function staffUnlock(next) {
     go.disabled = true;
     try {
       await postJson('/auth/staff', { passcode: input.value });
+      save('staff', '1');
       await loadCustomPlaces();
       toast('Staff mode unlocked');
       box.classList.add('hidden');
@@ -1158,7 +1168,7 @@ map.on('mouseleave', 'custom-pt', () => { if (!state.measuring) map.getCanvas().
 // ---------------- reviews and ratings ----------------
 // Anyone can read them. Writing needs a Google sign-in; the server keeps only the name and photo.
 let me = null; // { name, picture } when signed in
-const meReady = cfg.reviews ? api('/auth/me').then((r) => { me = r.user; }).catch(() => {}) : Promise.resolve();
+const meReady = cfg.reviews && saved('me', '0') === '1' ? api('/auth/me').then((r) => { me = r.user; if (!me) save('me', '0'); }).catch(() => {}) : Promise.resolve();
 const stars = (n) => '★★★★★'.slice(0, Math.round(n)) + '☆☆☆☆☆'.slice(0, 5 - Math.round(n));
 const ratingText = (s) => (s?.count ? `${s.average.toFixed(1)} ★ (${s.count})` : '');
 const postJson = (url, body, method = 'POST') => api(url, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
@@ -1176,7 +1186,7 @@ function googleButton(holder, done) {
     window.google.accounts.id.initialize({
       client_id: cfg.reviews.googleClientId,
       callback: async ({ credential }) => {
-        try { me = (await postJson('/auth/google', { credential })).user; done(); } catch (e) { toast(e.message, 4000); }
+        try { me = (await postJson('/auth/google', { credential })).user; save('me', '1'); done(); } catch (e) { toast(e.message, 4000); }
       },
     });
     window.google.accounts.id.renderButton(holder, { theme: state.theme === 'dark' || state.theme === 'satellite' ? 'filled_black' : 'outline', size: 'large', text: 'signin_with', shape: 'pill' });
@@ -1234,7 +1244,7 @@ async function loadReviews(p) {
       row.append(del);
     }
     const out = el('button', { className: 'link-btn', textContent: 'Sign out' });
-    out.onclick = async () => { await postJson('/auth/logout').catch(() => {}); me = null; reload(); };
+    out.onclick = async () => { await postJson('/auth/logout').catch(() => {}); me = null; save('me', '0'); reload(); };
     form.append(
       el('div', { className: 'review-who' }, `${mine ? 'Your review' : 'Rate this place'} · signed in as ${me.name} `, out),
       picker, text, row,
@@ -1248,7 +1258,7 @@ async function loadReviews(p) {
       if (cfg.reviews.googleClientId) googleButton(holder, reload);
       if (cfg.reviews.devLogin) {
         const dev = el('button', { className: 'btn', textContent: 'Test sign-in (local only)' });
-        dev.onclick = async () => { me = (await postJson('/auth/dev', { name: 'Test User' })).user; reload(); };
+        dev.onclick = async () => { me = (await postJson('/auth/dev', { name: 'Test User' })).user; save('me', '1'); reload(); };
         holder.append(dev);
       }
     };
@@ -1728,6 +1738,7 @@ function startNav({ simulate = false } = {}) {
   stopNav();
   const nav = state.nav = { route, idx: 0, announced: new Set(), offRoute: 0, rerouting: false, follow: true, muted: saved('navMuted', '0') === '1', watch: null, marker: null, wake: null, pos: null };
   document.body.classList.add('navigating');
+  for (const id of ['custom-pt', 'custom-label']) if (map.getLayer(id)) map.setFilter(id, ['!', ['get', 'bulk']]);
   $('#nav').classList.remove('hidden');
   $('#nav-mute').textContent = nav.muted ? '🔇' : '🔊';
   $('#layers').classList.add('hidden');
@@ -1752,6 +1763,7 @@ function stopNav() {
   try { speechSynthesis?.cancel(); } catch { /* ignore */ }
   state.nav = null;
   document.body.classList.remove('navigating');
+  for (const id of ['custom-pt', 'custom-label']) if (map.getLayer(id)) map.setFilter(id, null);
   $('#nav').classList.add('hidden');
   map.easeTo({ pitch: state.buildings3d ? 45 : 0, bearing: 0, duration: 600 });
 }
@@ -2111,18 +2123,24 @@ for (const row of [$('#chips'), $('#modes')]) {
     e.preventDefault();
   }, { passive: false });
 }
-$('#about-link').onclick = (e) => { e.preventDefault(); $('#data-info').classList.toggle('hidden'); };
+$('#about-link').onclick = (e) => { e.preventDefault(); loadStatus(); $('#data-info').classList.toggle('hidden'); };
 document.querySelector('.brand').addEventListener('click', (e) => {
   if (innerWidth <= 640 && !e.target.closest('#panel-toggle')) $('#panel-toggle').click();
 });
 
 // ---------------- data status ----------------
-api('/api/status').then((s) => {
+let statusAsked = false;
+function loadStatus() {
+  if (statusAsked) return;
+  statusAsked = true;
+  $('#data-info').textContent = `${cfg.brand} · map data © OpenStreetMap contributors`;
+  api('/api/status').then((s) => {
   const parts = [];
   if (s.search?.osm_data) parts.push(`OSM data ${s.search.osm_data.slice(0, 10)}`);
   if (s.search?.places) parts.push(`${Number(s.search.places).toLocaleString()} places`);
   parts.push(s.routing?.ok ? 'routing on' : 'routing off');
   $('#data-info').textContent = `${cfg.brand} · ${parts.join(' · ')} · map data © OpenStreetMap contributors`;
-}).catch(() => {});
+  }).catch(() => { statusAsked = false; });
+}
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

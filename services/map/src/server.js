@@ -376,7 +376,7 @@ app.post('/api/snap', wrap(async (req, res) => {
 app.get('/healthz', (req, res) => res.json({ ok: true, tiles: tiles.ready, search: search.ready }));
 const clientConfig = () => ({
   brand: config.brand, center: config.defaultCenter, zoom: config.defaultZoom, bounds: config.bounds,
-  routing: router.enabled, places: places ? { staffConfigured: places.configured } : null,
+  routing: router.enabled, places: places ? { staffConfigured: places.configured, version: places.version(), categories: places.categories } : null,
   reviews: reviews.enabled ? { googleClientId: config.googleClientId || null, devLogin: config.devLogin } : null,
   traffic: config.traffic, terrain: config.terrain, transit: transit.ready ? transit.info : null, areas: areas.ready ? areas.info : null, mapillary: config.mapillaryToken || null, categories: Object.entries(QUICK_CATEGORIES).map(([id, c]) => ({ id, label: c.label })), modes: Object.keys(MODES),
 });
@@ -384,7 +384,7 @@ app.get('/config.json', (req, res) => res.json(clientConfig()));
 
 // The map page with the config written into it, plus a tiny script that starts downloading the map
 // style while the (much larger) map library is still loading.
-const EARLY = "(function(){try{var s=localStorage,q=new URLSearchParams(location.search),t=q.get('style')||s.getItem('wavhub:theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');fetch('/styles/'+t+'.json?lang='+(s.getItem('wavhub:lang')||'en')+(s.getItem('wavhub:3d')==='1'?'&3d=1':''));fetch(location.origin+'/tiles.json')}catch(e){}})();";
+const EARLY = "(function(){try{var s=localStorage,q=new URLSearchParams(location.search),t=q.get('style')||s.getItem('wavhub:theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');fetch('/styles/'+t+'.json?lang='+(s.getItem('wavhub:lang')||'en')+(s.getItem('wavhub:3d')==='1'?'&3d=1':''));fetch(location.origin+'/tiles.json');" + (config.satellite ? `if(t==='satellite'){var l=document.createElement('link');l.rel='preconnect';l.crossOrigin='';l.href=${JSON.stringify(new URL(config.satellite.url.replace(/[{}]/g, '')).origin)};document.head.appendChild(l)}` : '') + "}catch(e){}})();";
 const SHELL_FILES = ['index.html', 'app.js', 'app.css'].map((f) => path.join(config.publicDir, f));
 let shell = { stamp: '', parts: null };
 function pageShell() {

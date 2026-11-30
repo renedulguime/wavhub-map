@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Resvg } from '@resvg/resvg-js';
 import { PNG } from 'pngjs';
+import { indexedPng } from './indexed-png.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const makiDir = path.join(here, 'node_modules', '@mapbox', 'maki', 'icons');
@@ -132,7 +133,7 @@ for (const ratio of [1, 2]) {
     index[RAW[name] ? name : `poi-${name}`] = { x, y, width: cell, height: cell, pixelRatio: ratio };
   });
   const suffix = ratio === 1 ? '' : '@2x';
-  fs.writeFileSync(path.join(outDir, `wavhub${suffix}.png`), PNG.sync.write(sheet));
+  fs.writeFileSync(path.join(outDir, `wavhub${suffix}.png`), indexedPng(sheet)); // palette PNG: same look, a fraction of the bytes
   fs.writeFileSync(path.join(outDir, `wavhub${suffix}.json`), JSON.stringify(index));
   console.log(`wavhub${suffix}: ${names.length} icons, ${sheet.width}x${sheet.height}px`);
 }

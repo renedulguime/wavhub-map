@@ -54,11 +54,13 @@ export function registerPlaces(app, config, ctx) {
   const needStaff = (req, res, next) => (isStaff(req) ? next() : fail(res, 401, 'Unlock staff mode with the staff passcode first'));
 
   // what the browser gets; "key" is also the id used for reviews of this place
-  const shape = (p) => ({
+  const shape = (p) => lean({
     id: p.id, key: `C${p.id}`, name: p.name, category: p.category, address: p.address, phone: p.phone,
     website: p.website, hours: p.hours, notes: p.notes, lon: p.lon, lat: p.lat, visibility: p.visibility,
     added_by: p.added_by, updated_at: p.updated_at, ref: p.ref || undefined,
   });
+  // empty fields are left out: with a thousand places that is a good part of the download
+  function lean(o) { for (const k of Object.keys(o)) if (o[k] === null || o[k] === '') delete o[k]; return o; }
 
   // ---------- staff unlock ----------
   const badTries = new Map(); // slow down passcode guessing: 10 wrong tries per address, then 15 minutes
@@ -88,6 +90,21 @@ export function registerPlaces(app, config, ctx) {
   });
 
   // ---------- places ----------
+  // The public list changes only when staff change a place. Its address carries a version, so
+  // browsers and the CDN keep it until then instead of asking the server on every page view.
+  let listVersion = null;
+  const touched = () => { listVersion = null; };
+  const version = () => {
+    if (!listVersion) {
+      const v = db.prepare("SELECT COUNT(*) AS n, SUM(visibility = 'public') AS p, MAX(updated_at) AS t FROM custom_place").get();
+      listVersion = crypto.createHash('sha1').update(`${v.n}|${v.p}|${v.t}`).digest('hex').slice(0, 10);
+    }
+    return listVersion;
+  };
+  app.get('/places.json', (req, res) => {
+    res.set('cache-control', req.query.v === version() ? 'public, max-age=31536000, immutable' : 'public, max-age=60');
+    res.json({ version: version(), places: q.publicOnly.all().map(shape) });
+  });
   app.get('/api/places', (req, res) => {
     res.set('cache-control', 'no-store'); // the answer depends on the staff cookie
     const staff = isStaff(req);
@@ -123,6 +140,7 @@ export function registerPlaces(app, config, ctx) {
     if (!p) return;
     const now = new Date().toISOString();
     const r = q.insert.run(p.name, p.category, p.address, p.phone, p.website, p.hours, p.notes, p.lon, p.lat, p.visibility, clean(req.body?.added_by, 60) || null, now, now);
+    touched();
     res.json({ ok: true, place: shape(q.byId.get(Number(r.lastInsertRowid))) });
   });
 
@@ -150,6 +168,7 @@ export function registerPlaces(app, config, ctx) {
         }
       });
       db.exec('COMMIT');
+      touched();
     } catch (e) {
       db.exec('ROLLBACK');
       throw e;
@@ -163,6 +182,7 @@ export function registerPlaces(app, config, ctx) {
     const p = readPlace(req, res);
     if (!p) return;
     q.update.run(p.name, p.category, p.address, p.phone, p.website, p.hours, p.notes, p.lon, p.lat, p.visibility, new Date().toISOString(), id);
+    touched();
     res.json({ ok: true, place: shape(q.byId.get(id)) });
   });
 
@@ -170,6 +190,7 @@ export function registerPlaces(app, config, ctx) {
     const id = Number(req.params.id);
     if (!q.byId.get(id)) return fail(res, 404, 'Place not found');
     q.del.run(id);
+    touched();
     q.delReviews.run(`C${id}`); // its reviews would point at nothing
     res.json({ ok: true });
   });
@@ -229,7 +250,7 @@ export function registerPlaces(app, config, ctx) {
   });
 
   return {
-    configured, applyFixes,
+    configured, applyFixes, version, categories: PLACE_CATEGORIES,
     stats: () => { const c = q.counts.get(); return { places: c.total, public: c.public || 0, pin_corrections: fixes.size }; },
   };
 }
