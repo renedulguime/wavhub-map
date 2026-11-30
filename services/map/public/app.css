@@ -330,3 +330,5 @@ body.moving-pin .panel, body.moving-pin .tools, body.moving-pin .search-area { d
 .browse-info { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-2); }
 .results li.browse-more { cursor: pointer; color: var(--accent); text-align: center; }
 @media (max-width: 640px) { .browse-cat, .browse-text { font-size: 16px; } }
+
+.route-hint { background: var(--bg-2); border-radius: 8px; padding: 8px 10px; }

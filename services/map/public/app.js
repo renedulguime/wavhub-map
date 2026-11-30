@@ -1492,14 +1492,37 @@ function openDirections(from, to) {
   if (!cfg.routing) toast('Directions are not enabled on this server yet (routing service offline).', 3500);
   $('#view-search').classList.add('hidden');
   $('#view-route').classList.remove('hidden');
-  if (from !== undefined && from) state.stops[0] = from;
-  if (to !== undefined && to) state.stops[state.stops.length - 1] = to;
-  if (!state.stops[0] && userPos) state.stops[0] = { lon: userPos[0], lat: userPos[1], label: 'My location' };
+  hoverPin(null);
+  const me = () => (userPos ? { lon: userPos[0], lat: userPos[1], label: 'My location' } : null);
+  if (from || to) {
+    // Opened from a place: a fresh trip. "Directions" = from where I am to the place;
+    // "Start here" = from the place to a destination still to be chosen. An older trip is not mixed in.
+    state.stops = from ? [from, null] : [me(), to];
+    if (to && !state.stops[0]) locateStart();
+  } else if (!state.stops[0] && userPos) state.stops[0] = me();
   renderStops();
   computeRoute();
+  // on a desktop, put the cursor in the box that still needs an answer (on a phone that would pop the keyboard over the map)
+  const empty = state.stops.findIndex((s) => !s);
+  if (empty >= 0 && innerWidth > 640) $('#stops').querySelectorAll('input')[empty]?.focus();
+}
+/** "Directions" with no known position yet: ask the device once and use it as the start. */
+function locateStart() {
+  if (!navigator.geolocation) return;
+  navigator.geolocation.getCurrentPosition((pos) => {
+    userPos = [pos.coords.longitude, pos.coords.latitude];
+    if ($('#view-route').classList.contains('hidden') || state.stops[0]) return; // the user moved on or chose a start meanwhile
+    state.stops[0] = { lon: userPos[0], lat: userPos[1], label: 'My location' };
+    renderStops();
+    computeRoute();
+  }, () => { /* no permission: the hint under the boxes says what to do */ }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
 }
 $('#btn-directions').onclick = () => openDirections();
 $('#route-back').onclick = () => {
+  state.stops = [null, null];
+  $('#stop-results').replaceChildren();
+  renderStops();
+  computeRoute();
   $('#view-route').classList.add('hidden');
   $('#view-search').classList.remove('hidden');
 };
@@ -1602,7 +1625,12 @@ async function computeRoute() {
   state.routes = [];
   $('#nav-start').classList.add('hidden');
   $('#optimize').classList.toggle('hidden', !(cfg.routing && pts.length >= 4 && state.stops.every(Boolean)));
-  if (pts.length < 2 || state.stops.some((s) => !s)) return;
+  if (pts.length < 2 || state.stops.some((s) => !s)) {
+    const missing = state.stops.findIndex((s) => !s);
+    const what = missing === 0 ? 'a starting point' : missing === state.stops.length - 1 ? 'a destination' : `stop ${missing}`;
+    $('#routes').replaceChildren(el('div', { className: 'note route-hint', textContent: `Choose ${what}: type in the box above${missing === 0 ? ', pick “My location”,' : ''} or tap the place on the map.` }));
+    return;
+  }
   if (!cfg.routing) {
     $('#routes').replaceChildren(el('div', { className: 'note', textContent: 'Routing service is not running on this server. Ask the admin to deploy the routing service (see README).' }));
     return;
@@ -1649,7 +1677,9 @@ function drawRoutes(fit) {
   if (fit && r) {
     const b = new maplibregl.LngLatBounds();
     r.geometry.coordinates.forEach((c) => b.extend(c));
-    map.fitBounds(b, { padding: { top: 60, bottom: 60, left: innerWidth > 640 ? 420 : 40, right: 60 } });
+    const phone = innerWidth <= 640;
+    const sheet = phone ? Math.min($('#panel').getBoundingClientRect().height, innerHeight * 0.62) : 0;
+    map.fitBounds(b, { padding: phone ? { top: 70, bottom: Math.round(sheet) + 24, left: 36, right: 64 } : { top: 60, bottom: 60, left: 420, right: 60 } });
   }
 }
 map.on('click', 'route-alt', (e) => { state.activeRoute = e.features[0].properties.i; drawRoutes(false); });
