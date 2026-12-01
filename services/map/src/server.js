@@ -71,7 +71,7 @@ app.use((req, res, next) => {
   res.set({
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'strict-origin-when-cross-origin',
-    'permissions-policy': 'geolocation=(self), camera=(), microphone=(), payment=()',
+    'permissions-policy': 'geolocation=(self), microphone=(self), camera=(), payment=()',
   });
   if (req.secure) res.set('strict-transport-security', 'max-age=31536000');
   next();

@@ -634,7 +634,33 @@ const runSearch = debounce(async () => {
     if (!items.length) resultsEl.replaceChildren(el('li', { className: 'note', textContent: 'No results. Try a street, barangay or city name.' }));
   } catch (e) { $('#q-wrap').classList.remove('busy'); toast(e.message); }
 }, 180);
-const syncClear = () => $('#q-clear').classList.toggle('hidden', !q.value);
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition; // Chrome, Edge, Android, Safari
+const syncClear = () => { $('#q-clear').classList.toggle('hidden', !q.value); $('#q-mic').classList.toggle('hidden', !SpeechRec || !!q.value); };
+if (SpeechRec) {
+  const mic = $('#q-mic');
+  const idle = q.placeholder;
+  let rec = null;
+  mic.classList.remove('hidden');
+  mic.onclick = () => {
+    if (rec) return rec.stop();
+    rec = new SpeechRec();
+    rec.lang = 'en-PH'; // English as spoken here: place names in Filipino come through well
+    rec.interimResults = true;
+    mic.classList.add('on');
+    q.placeholder = 'Listening… say a place';
+    rec.onresult = (e) => {
+      q.value = [...e.results].map((r) => r[0].transcript).join(' ').trim();
+      if (e.results[e.results.length - 1].isFinal) q.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    rec.onerror = (e) => {
+      if (e.error === 'aborted') return;
+      toast(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Allow the microphone for this site to search by voice.'
+        : e.error === 'no-speech' ? 'Did not hear anything. Tap the microphone and try again.' : 'Voice search is not available right now.', 4000);
+    };
+    rec.onend = () => { rec = null; mic.classList.remove('on'); q.placeholder = idle; syncClear(); };
+    try { rec.start(); } catch { rec = null; mic.classList.remove('on'); q.placeholder = idle; }
+  };
+}
 /** Back to the empty search: no card, no pin, no outline. */
 function resetSearch(focus) {
   q.value = '';
@@ -1542,9 +1568,28 @@ map.on('mouseenter', 'poi-label', () => { if (!state.measuring) map.getCanvas().
 map.on('mouseleave', 'poi-label', () => { if (!state.measuring) map.getCanvas().style.cursor = ''; });
 
 // ---------------- directions ----------------
+// The time of the trip by each way of travelling, shown on the mode chips (like "🚗 12 min · 🚶 48 min").
+// The other modes are asked once per trip, after the chosen mode's route is on screen.
+let modeTimesFor = '';
+const setModeTime = (mode, seconds) => { const s = document.querySelector(`.mode[data-mode="${mode}"] small`); if (s) s.textContent = seconds ? fmtTime(seconds) : ''; };
+function clearModeTimes() { modeTimesFor = ''; document.querySelectorAll('.mode small').forEach((s) => { s.textContent = ''; }); }
+async function loadModeTimes(pts, options) {
+  const key = JSON.stringify([pts.map((p) => [p.lon.toFixed(5), p.lat.toFixed(5)]), options]);
+  if (key === modeTimesFor) return;
+  clearModeTimes();
+  modeTimesFor = key;
+  await Promise.all(cfg.modes.filter((m) => m !== state.mode).map(async (m) => {
+    try {
+      const res = await api('/api/route', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ points: pts.map((p) => [p.lon, p.lat]), mode: m, alternates: 0, ...options }) });
+      if (modeTimesFor === key) setModeTime(m, res.routes[0]?.duration_s);
+    } catch { /* no route by this mode (e.g. walking across the sea): the chip just shows no time */ }
+  }));
+}
 const MODE_LABELS = { car: '🚗 Car', motorcycle: '🏍️ Motor', tricycle: '🛺 Tricycle', bike: '🚲 Bike', walk: '🚶 Walk', truck: '🚚 Truck', bus: '🚌 Bus' };
 $('#modes').replaceChildren(...cfg.modes.map((m) => {
-  const b = el('button', { className: `mode${m === state.mode ? ' on' : ''}`, textContent: MODE_LABELS[m] || m });
+  const b = el('button', { className: `mode${m === state.mode ? ' on' : ''}` }, el('span', { textContent: MODE_LABELS[m] || m }), el('small'));
+  b.dataset.mode = m;
   b.onclick = () => {
     state.mode = m; save('mode', m);
     document.querySelectorAll('.mode').forEach((x) => x.classList.toggle('on', x === b));
@@ -1630,6 +1675,39 @@ $('#optimize').onclick = async () => {
   } catch (e) { toast(`Could not optimize: ${e.message}`, 3500); }
 };
 
+/** Drag a stop row up or down (mouse or finger); dropping it changes the order of the trip. */
+function dragStop(e, from, row) {
+  e.preventDefault();
+  const grip = e.currentTarget;
+  const rows = [...$('#stops').children];
+  const rects = rows.map((r) => r.getBoundingClientRect());
+  const startY = e.clientY;
+  let to = from;
+  grip.setPointerCapture(e.pointerId);
+  row.classList.add('dragging');
+  const move = (ev) => {
+    row.style.transform = `translateY(${ev.clientY - startY}px)`;
+    // the new position = how many of the other rows have their middle above the finger
+    to = rects.reduce((n, b, k) => n + (k !== from && ev.clientY > b.top + b.height / 2 ? 1 : 0), 0);
+    // the rows in between slide out of the way, so it is clear where the stop will land
+    rows.forEach((r, k) => {
+      if (k === from) return;
+      const shift = from < to && k > from && k <= to ? -rects[from].height - 6 : from > to && k >= to && k < from ? rects[from].height + 6 : 0;
+      r.style.transform = shift ? `translateY(${shift}px)` : '';
+    });
+  };
+  const end = () => {
+    grip.removeEventListener('pointermove', move);
+    grip.removeEventListener('pointerup', end);
+    grip.removeEventListener('pointercancel', end);
+    if (to !== from) { const [stop] = state.stops.splice(from, 1); state.stops.splice(to, 0, stop); }
+    renderStops();
+    if (to !== from) computeRoute();
+  };
+  grip.addEventListener('pointermove', move);
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
+}
 function renderStops() {
   const box = $('#stops');
   const stopResults = $('#stop-results');
@@ -1681,6 +1759,10 @@ function renderStops() {
       rm.onclick = () => { state.stops.splice(i, 1); renderStops(); computeRoute(); };
       row.append(rm);
     }
+    const grip = el('button', { className: 'grip', textContent: '≡', title: 'Drag to change the order' });
+    grip.setAttribute('aria-label', 'Drag to change the order');
+    grip.addEventListener('pointerdown', (e) => dragStop(e, i, row));
+    row.append(grip);
     return row;
   }));
   stopMarkers.splice(0).forEach((m) => m.remove());
@@ -1716,6 +1798,7 @@ async function computeRoute() {
   $('#route-share').classList.add('hidden');
   $('#optimize').classList.toggle('hidden', !(cfg.routing && pts.length >= 4 && state.stops.every(Boolean)));
   if (pts.length < 2 || state.stops.some((s) => !s)) {
+    clearModeTimes();
     const missing = state.stops.findIndex((s) => !s);
     const what = missing === 0 ? 'a starting point' : missing === state.stops.length - 1 ? 'a destination' : `stop ${missing}`;
     $('#routes').replaceChildren(el('div', { className: 'note route-hint', textContent: `Choose ${what}: type in the box above${missing === 0 ? ', pick “My location”,' : ''} or tap the place on the map.` }));
@@ -1738,6 +1821,9 @@ async function computeRoute() {
     state.routes = res.routes;
     state.activeRoute = 0;
     drawRoutes(true);
+    const options = { avoid_tolls: $('#avoid-tolls').checked, avoid_ferries: $('#avoid-ferries').checked, avoid_highways: $('#avoid-highways').checked };
+    loadModeTimes(pts, options).then(() => setModeTime(state.mode, state.routes[0]?.duration_s));
+    setModeTime(state.mode, res.routes[0]?.duration_s);
   } catch (e) {
     $('#routes').replaceChildren(el('div', { className: 'note', textContent: `No route found: ${e.message}` }));
   }
