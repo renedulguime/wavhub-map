@@ -332,3 +332,19 @@ body.moving-pin .panel, body.moving-pin .tools, body.moving-pin .search-area { d
 @media (max-width: 640px) { .browse-cat, .browse-text { font-size: 16px; } }
 
 .route-hint { background: var(--bg-2); border-radius: 8px; padding: 8px 10px; }
+
+/* ---- search rows: kind icon, typed words ---- */
+.results .tag { display: inline-block; width: 22px; margin-right: 6px; text-align: center; }
+.results mark { background: none; color: var(--accent); }
+/* ---- place card: open now, nearby ---- */
+.open-line { font-size: 13px; font-weight: 600; margin: -4px 0 8px; }
+.open-line.is-open { color: #2b8a3e; }
+.open-line.is-closed { color: #c92a2a; }
+.near-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.near-row span { font-size: 12px; color: var(--fg-2); font-weight: 600; margin-right: 2px; }
+.near-row .chip { padding: 3px 9px; font-size: 12.5px; }
+/* ---- directions: via road, turn arrows ---- */
+.route-card .via { font-size: 13px; font-weight: 500; color: var(--fg-2); margin-left: 8px; }
+.steps { list-style: none; padding-left: 0; }
+.steps li { display: grid; grid-template-columns: 26px 1fr; gap: 8px; align-items: start; }
+.steps .turn { font-style: normal; font-size: 17px; line-height: 1.2; text-align: center; color: var(--accent); }

@@ -495,6 +495,29 @@ const focusParams = () => {
   return c ? `&lon=${c.lng.toFixed(5)}&lat=${c.lat.toFixed(5)}` : '';
 };
 
+// what kind of place a result is, at a glance
+const KIND_ICONS = [
+  [/restaurant|fast_food|food_court/, '🍴'], [/cafe|coffee/, '☕'], [/bar|pub|nightclub/, '🍺'], [/pharmacy|chemist/, '💊'],
+  [/hospital|clinic|doctors|dentist/, '🏥'], [/bank|atm|money/, '🏧'], [/fuel|charging/, '⛽'], [/school|university|college|kindergarten/, '🎓'],
+  [/hotel|motel|guest_house|hostel|resort/, '🏨'], [/supermarket|convenience|mall|marketplace|department_store|grocery/, '🛒'],
+  [/place_of_worship|church|mosque/, '⛪'], [/park|garden|playground|nature/, '🌳'], [/bus|station|terminal|ferry|airport|aerodrome/, '🚌'],
+  [/police|fire_station|townhall|government|courthouse/, '🏛️'], [/parking/, '🅿️'], [/beach|attraction|museum|viewpoint/, '🏖️'],
+];
+function kindIcon(r) {
+  if (r.coords) return '🎯';
+  const c = `${r.category || ''} ${r.type || ''}`;
+  for (const [re, icon] of KIND_ICONS) if (re.test(c)) return icon;
+  if (/^highway=|street|road/.test(c)) return '🛣️';
+  if (/city|town|village|suburb|locality|quarter|neighbourhood|county|state|district/.test(c)) return '🏙️';
+  return '📍';
+}
+/** The name with the words being typed marked, so the eye finds why a row matched. */
+function markTyped(name, target) {
+  const safe = esc(name);
+  if (target !== resultsEl) return safe;
+  const words = q.value.trim().split(/\s+/).filter((w) => w.length > 1).map((w) => esc(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return words.length ? safe.replace(new RegExp(`(${words.join('|')})`, 'gi'), '<mark>$1</mark>') : safe;
+}
 let hoverMarker = null;
 function hoverPin(r) {
   hoverMarker?.remove();
@@ -506,7 +529,7 @@ function renderResults(list, target = resultsEl, onPick = showPlace) {
   target.replaceChildren(...list.map((r, i) => {
     if (r.header) return el('li', { className: 'hdr', textContent: r.header });
     const li = el('li', { role: 'option' });
-    li.innerHTML = `<span class="t">${r.tag ? `<span class="tag">${r.tag}</span>` : ''}${esc(r.name)}${r.distance_m != null ? `<span class="d">${fmtDist(r.distance_m)}</span>` : ''}</span>
+    li.innerHTML = `<span class="t"><span class="tag">${r.tag || kindIcon(r)}</span>${markTyped(r.name, target)}${r.distance_m != null ? `<span class="d">${fmtDist(r.distance_m)}</span>` : ''}</span>
       <span class="s">${esc([prettyCat(r.category), r.address].filter(Boolean).join(' · '))}</span>`;
     li.onclick = () => { hoverPin(null); onPick(r, i); };
     if (canHover && Number.isFinite(r.lon) && Number.isFinite(r.lat)) { li.onmouseenter = () => hoverPin(r); li.onmouseleave = () => hoverPin(null); }
@@ -556,8 +579,8 @@ function parseCoords(text) {
   if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
   return { lat, lon };
 }
-async function showCoords({ lat, lon }) {
-  let place = { name: `${lat.toFixed(6)}, ${lon.toFixed(6)}`, address: '', lat, lon, osm: null };
+async function showCoords({ lat, lon }, transient = false) {
+  let place = { name: `${lat.toFixed(6)}, ${lon.toFixed(6)}`, address: '', lat, lon, osm: null, transient };
   try {
     const r = await api(`/api/reverse?lon=${lon}&lat=${lat}`);
     place = { ...place, address: [r.name, r.address].filter(Boolean).join(', '), barangay: r.barangay, city: r.city, province: r.province, postcode: r.postcode };
@@ -659,6 +682,21 @@ q.addEventListener('focus', () => {
   if (!q.value.trim() && $('#place').classList.contains('hidden') && !activeCategory && !resultsEl.children.length) renderHome();
 });
 
+/** "Open · closes 10:00 PM" for simple opening hours (one daily range, or 24 hours); null when it cannot tell. */
+function openStatus(hours) {
+  const h = String(hours || '').trim();
+  if (!h) return null;
+  if (/^(open )?24 ?(hours|hrs|\/ ?7)$/i.test(h) || /^(mo-su )?(24\/7|00:00 ?- ?24:00)$/i.test(h)) return { open: true, text: 'Open 24 hours' };
+  const m = h.match(/^(?:mo-su\s+)?(\d{1,2}):(\d{2})\s*(?:-|–|to)\s*(\d{1,2}):(\d{2})$/i);
+  if (!m) return null;
+  const [hh, mm] = new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit' }).split(':').map(Number);
+  const now = hh * 60 + mm, from = Number(m[1]) * 60 + Number(m[2]);
+  let to = Number(m[3]) * 60 + Number(m[4]);
+  if (to <= from) to += 1440; // closes after midnight
+  const clock = (t) => { const x = t % 1440, H = Math.floor(x / 60), M = x % 60; return `${H % 12 || 12}:${String(M).padStart(2, '0')} ${H < 12 ? 'AM' : 'PM'}`; };
+  const open = (now >= from && now < to) || (now + 1440 >= from && now + 1440 < to);
+  return open ? { open: true, text: `Open · closes ${clock(to)}` } : { open: false, text: `Closed · opens ${clock(from)}` };
+}
 function showPlace(p) {
   endMovePin();
   highlightArea(null);
@@ -666,7 +704,7 @@ function showPlace(p) {
   clearNearby();
   clearRoute();
   state.routesAt = null;
-  addRecent(p);
+  if (!p.transient) addRecent(p); // a pin dropped by a stray click is not something to remember
   q.value = p.name;
   placeMarker?.remove();
   placeMarker = new maplibregl.Marker({ element: pin('red') }).setLngLat([p.lon, p.lat]).addTo(map);
@@ -692,6 +730,8 @@ function showPlace(p) {
   const shown = rows.filter(([, v]) => v);
   rows.length = 0;
   rows.push(...shown);
+  const status = openStatus(own?.hours || d.opening_hours);
+  const phone = String(own?.phone || d.phone || d['contact:phone'] || '').split(/[;,/]/)[0].replace(/[^\d+]/g, '');
   const box = $('#place');
   box.dataset.key = placeKey(p);
   box.innerHTML = `
@@ -700,10 +740,12 @@ function showPlace(p) {
     <h2>${esc(p.name)}</h2>
     <div class="rating-line hidden" id="place-rating"></div>
     <div class="addr">${esc(p.address || '')}</div>
+    ${status ? `<div class="open-line ${status.open ? 'is-open' : 'is-closed'}">${status.text}</div>` : ''}
     <div class="actions">
       <button class="btn primary" data-a="to">Directions</button>
       <button class="btn" data-a="from">Start here</button>
       <button class="btn${isSaved(p) ? ' saved' : ''}" data-a="save">${isSaved(p) ? '★ Saved' : '☆ Save'}</button>
+      ${phone.length >= 7 ? `<a class="btn" href="tel:${phone}">Call</a>` : ''}
       <button class="btn" data-a="share">Share</button>
     </div>
     <p class="about hidden" id="place-about"></p>
@@ -716,8 +758,21 @@ function showPlace(p) {
       <button class="btn" data-a="copy">Copy coords</button>
       ${p.osm ? `<a class="btn" href="https://www.openstreetmap.org/${{ N: 'node', W: 'way', R: 'relation' }[p.osm[0]] || "node"}/${encodeURIComponent(p.osm.slice(1))}" target="_blank" rel="noopener">OSM</a>` : ''}
     </div>
+    <div class="near-row"><span>Nearby</span>${cfg.categories.slice(0, 6).map((c) => `<button class="chip" data-near="${c.id}">${esc(c.label)}</button>`).join('')}</div>
     <section class="reviews hidden" id="place-reviews"></section>`;
   box.classList.remove('hidden');
+  for (const b of box.querySelectorAll('[data-near]')) b.onclick = () => {
+    const c = cfg.categories.find((x) => x.id === b.dataset.near);
+    stopBrowse();
+    clearNearby();
+    box.classList.add('hidden');
+    q.value = '';
+    syncClear();
+    activeCategory = c;
+    activeChip = [...$('#chips').children].find((x) => x.textContent === c.label) || null;
+    activeChip?.classList.add('on');
+    runNearby(c, [p.lon, p.lat], true); // the red pin stays, so it is clear what "nearby" is measured from
+  };
   addCardClose(box);
   loadOfficialArea(p, box);
   const at = { lon: p.lon, lat: p.lat, label: p.name };
@@ -1536,6 +1591,25 @@ $('#route-back').onclick = () => {
   $('#view-route').classList.add('hidden');
   $('#view-search').classList.remove('hidden');
 };
+$('#route-share').onclick = () => {
+  const pts = state.stops.filter(Boolean);
+  if (pts.length < 2) return;
+  const link = new URL(location.origin);
+  link.searchParams.set('dir', pts.map((p) => `${p.lon.toFixed(5)},${p.lat.toFixed(5)}`).join(';'));
+  link.searchParams.set('mode', state.mode);
+  share(link.toString(), `Route to ${pts[pts.length - 1].label || 'destination'}`);
+};
+{
+  const dir = (params.get('dir') || '').split(';').map((p) => p.split(',').map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90);
+  if (dir.length >= 2 && dir.length <= 10) {
+    if (cfg.modes.includes(params.get('mode'))) state.mode = params.get('mode');
+    map.once('load', async () => {
+      state.stops = await Promise.all(dir.map(async ([lon, lat]) => ({ lon, lat, label: await labelFor(lon, lat) })));
+      document.querySelectorAll('.mode').forEach((x, i) => x.classList.toggle('on', cfg.modes[i] === state.mode));
+      openDirections();
+    });
+  }
+}
 $('#add-stop').onclick = () => { if (state.stops.length < 10) { state.stops.splice(state.stops.length - 1, 0, null); renderStops(); } };
 $('#swap').onclick = () => { state.stops.reverse(); renderStops(); computeRoute(); };
 $('#avoid-tolls').onchange = $('#avoid-ferries').onchange = $('#avoid-highways').onchange = () => computeRoute();
@@ -1565,6 +1639,11 @@ function renderStops() {
       placeholder: i === 0 ? 'Start – search or click the map' : i === state.stops.length - 1 ? 'Destination' : `Stop ${i}`,
     });
     const mine = { name: 'My location', mine: true, tag: '📍', address: 'Use where you are now' };
+    const quickStops = () => {
+      const savedList = readList('saved').filter((s) => Number.isFinite(s.lon)).slice(0, 4).map((s) => ({ ...s, tag: '★' }));
+      const recent = readList('recent').filter((s) => Number.isFinite(s.lon) && !savedList.some((x) => placeKey(x) === placeKey(s))).slice(0, 4).map((s) => ({ ...s, tag: '🕘' }));
+      return [mine, ...savedList, ...recent];
+    };
     const setStop = (lon, lat, label) => {
       state.stops[i] = { lon, lat, label };
       stopResults.replaceChildren();
@@ -1586,7 +1665,7 @@ function renderStops() {
       const text = input.value.trim();
       const c = parseCoords(text);
       if (c) return renderResults([{ name: `${c.lat.toFixed(6)}, ${c.lon.toFixed(6)}`, lon: c.lon, lat: c.lat, address: 'Use these coordinates' }], stopResults, pick);
-      if (text.length < 2) return renderResults([mine], stopResults, pick);
+      if (text.length < 2) return renderResults(quickStops(), stopResults, pick);
       const { results } = await api(`/api/search?q=${encodeURIComponent(text)}&limit=6${focusParams()}`).catch(() => ({ results: [] }));
       if (input.value.trim() !== text) return;
       const opts = [...searchOwnPlaces(text), ...results];
@@ -1595,7 +1674,7 @@ function renderStops() {
       if (!opts.length) stopResults.replaceChildren(el('li', { className: 'note', textContent: 'No results. Try another name, or click the map.' }));
     }, 180);
     input.addEventListener('input', doSearch);
-    input.addEventListener('focus', () => { state.pickIndex = i; if (!input.value.trim()) renderResults([mine], stopResults, pick); else input.select(); });
+    input.addEventListener('focus', () => { state.pickIndex = i; if (!input.value.trim()) renderResults(quickStops(), stopResults, pick); else input.select(); });
     const row = el('div', { className: 'stop' }, el('i', { className: 'dot' }), input);
     if (state.stops.length > 2 && i > 0 && i < state.stops.length - 1) {
       const rm = el('button', { className: 'icon-btn', textContent: '✕', title: 'Remove stop' });
@@ -1634,6 +1713,7 @@ async function computeRoute() {
   $('#steps').replaceChildren();
   state.routes = [];
   $('#nav-start').classList.add('hidden');
+  $('#route-share').classList.add('hidden');
   $('#optimize').classList.toggle('hidden', !(cfg.routing && pts.length >= 4 && state.stops.every(Boolean)));
   if (pts.length < 2 || state.stops.some((s) => !s)) {
     const missing = state.stops.findIndex((s) => !s);
@@ -1663,6 +1743,14 @@ async function computeRoute() {
   }
 }
 
+function viaRoad(r) {
+  const km = {};
+  for (const s of r.steps || []) if (s.street) { const name = s.street.split(' / ')[0]; km[name] = (km[name] || 0) + (s.distance_km || 0); }
+  const top = Object.entries(km).sort((a, b) => b[1] - a[1])[0];
+  return top && top[1] > 0.3 ? top[0] : '';
+}
+// Valhalla manoeuvre type -> arrow
+const TURN_ICONS = { 1: '●', 2: '●', 3: '●', 4: '🏁', 5: '🏁', 6: '🏁', 7: '↑', 8: '↑', 9: '↗', 10: '→', 11: '↘', 12: '↩', 13: '↩', 14: '↙', 15: '←', 16: '↖', 17: '↑', 18: '↗', 19: '↖', 20: '↗', 21: '↖', 22: '↑', 23: '↗', 24: '↖', 25: '⤴', 26: '⟳', 27: '⟳', 28: '⛴', 29: '⛴' };
 function drawRoutes(fit) {
   const { routes, activeRoute } = state;
   setOverlay('route', {
@@ -1672,15 +1760,17 @@ function drawRoutes(fit) {
   });
   $('#routes').replaceChildren(...routes.map((r, i) => {
     const b = el('button', { className: `route-card${i === activeRoute ? ' on' : ''}` });
-    b.innerHTML = `<div class="big">${fmtTime(r.duration_s)}</div><div class="sub">${fmtKm(r.distance_km)} · arrive ${fmtClock(r.duration_s)}${r.has_toll ? ' · toll' : ''}${r.has_ferry ? ' · ferry' : ''}${i ? ' · alternative' : ' · fastest'}</div>`;
+    const via = viaRoad(r);
+    b.innerHTML = `<div class="big">${fmtTime(r.duration_s)}${via ? `<span class="via">via ${esc(via)}</span>` : ''}</div><div class="sub">${fmtKm(r.distance_km)} · arrive ${fmtClock(r.duration_s)}${r.has_toll ? ' · toll' : ''}${r.has_ferry ? ' · ferry' : ''}${i ? ' · alternative' : ' · fastest'}</div>`;
     b.onclick = () => { state.activeRoute = i; drawRoutes(false); };
     return b;
   }));
   const r = routes[activeRoute];
   $('#nav-start').classList.toggle('hidden', !r);
+  $('#route-share').classList.toggle('hidden', !r);
   $('#steps').replaceChildren(...(r?.steps || []).map((s) => {
     const li = el('li');
-    li.innerHTML = `${esc(s.instruction)}${s.distance_km ? `<span>${fmtKm(s.distance_km)} · ${fmtTime(s.duration_s)}</span>` : ''}`;
+    li.innerHTML = `<i class="turn">${TURN_ICONS[s.type] || '↑'}</i><div>${esc(s.instruction)}${s.distance_km ? `<span>${fmtKm(s.distance_km)} · ${fmtTime(s.duration_s)}</span>` : ''}</div>`;
     li.onclick = () => s.location && map.flyTo({ center: s.location, zoom: 17 });
     return li;
   }));
@@ -1971,7 +2061,14 @@ map.on('click', async (e) => {
       const name = f.properties['name:en'] || f.properties.name;
       showPlace(r.name === name ? r : { ...r, name, category: `poi=${f.properties.subclass || f.properties.class}`, lon: e.lngLat.lng, lat: e.lngLat.lat, osm: null });
     } catch { /* ignore */ }
+    return;
   }
+  // With a mouse: a click on an empty spot shows what is there (address, barangay, coordinates).
+  // On a touch screen that would fire on every stray tap, so there it stays a long-press.
+  if (!canHover || state.svOpen || state.nav || document.body.classList.contains('moving-pin') || activeCategory || browsing) return;
+  const busy = ['nearby-pt', 'area-hl-fill-barangay', 'sv-seq'].filter((l) => map.getLayer(l));
+  if (busy.length && map.queryRenderedFeatures(e.point, { layers: busy }).length) return;
+  showCoords({ lat: e.lngLat.lat, lon: e.lngLat.lng }, true);
 });
 
 // ---------------- measure ----------------
