@@ -45,7 +45,7 @@ const state = {
   lang: saved('lang', 'en'),
   buildings3d: saved('3d', '0') === '1',
   mode: saved('mode', 'car'),
-  traffic: !!cfg.traffic && (params.get('traffic') === '1' || saved('traffic', '0') === '1'),
+  traffic: !!cfg.traffic && params.get('traffic') === '1',
   terrain: !!cfg.terrain && (params.get('terrain') === '1' || saved('terrain', '0') === '1'),
   svCoverage: !!cfg.mapillary && saved('svCoverage', '0') === '1',
   svOpen: false,
@@ -1869,7 +1869,7 @@ async function computeRoute() {
     loadModeTimes(pts, options).then(() => setModeTime(state.mode, state.routes[0]?.duration_s));
     setModeTime(state.mode, res.routes[0]?.duration_s);
     loadTrafficEta(pts);
-    setTrafficAuto(DRIVING.includes(state.mode));
+    setTrafficAuto(!!state.nav && DRIVING.includes(state.mode));
   } catch (e) {
     state.autoNav = false;
     $('#routes').replaceChildren(el('div', { className: 'note', textContent: `No route found: ${e.message}` }));
@@ -2018,6 +2018,7 @@ function stopNav() {
   if (!nav) return;
   if (nav.watch != null) navigator.geolocation.clearWatch(nav.watch);
   clearInterval(nav.trafficTimer);
+  setTrafficAuto(false);
   nav.marker?.remove();
   nav.wake?.release().catch(() => {});
   try { speechSynthesis?.cancel(); } catch { /* ignore */ }
@@ -2381,7 +2382,6 @@ if (cfg.traffic) {
   $('#opt-traffic').checked = state.traffic;
   $('#opt-traffic').onchange = (e) => {
     state.traffic = e.target.checked;
-    save('traffic', state.traffic ? '1' : '0');
     applyTraffic();
   };
 }
