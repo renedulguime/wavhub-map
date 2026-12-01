@@ -131,7 +131,7 @@ function addOverlays() {
     'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 5, ['case', ['get', 'bulk'], 0, 1.5], 9, ['case', ['get', 'bulk'], 0, 2], 11, ['case', ['get', 'bulk'], 1.2, 2.5], 14, 3],
   } });
   add({ id: 'custom-label', type: 'symbol', source: 'custom', minzoom: 11, layout: {
-    'text-field': ['step', ['zoom'], ['case', ['get', 'bulk'], '', ['get', 'name']], 14, ['get', 'name']], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-max-width': 9, 'text-optional': true,
+    'text-field': ['step', ['zoom'], ['case', ['get', 'bulk'], '', ['get', 'name']], 15.5, ['get', 'name']], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-max-width': 9, 'text-optional': true,
   }, paint: { 'text-color': ['case', ['get', 'staff'], '#5f3dc4', '#0a4fc4'], 'text-halo-color': '#ffffff', 'text-halo-width': 1.8 } });
   add({ id: 'measure-line', type: 'line', source: 'measure', paint: { 'line-color': '#e0464a', 'line-width': 2.5, 'line-dasharray': [2, 1] } });
   add({ id: 'measure-pt', type: 'circle', source: 'measure', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#e0464a', 'circle-stroke-width': 2 } });
@@ -1745,7 +1745,13 @@ async function computeRoute() {
 
 function viaRoad(r) {
   const km = {};
-  for (const s of r.steps || []) if (s.street) { const name = s.street.split(' / ')[0]; km[name] = (km[name] || 0) + (s.distance_km || 0); }
+  for (const s of r.steps || []) {
+    if (!s.street) continue;
+    // "via EDSA", not "via 1": a road is known by its name; a bare route number only when there is no name
+    const parts = s.street.split('/').map((p) => p.trim()).filter(Boolean);
+    const name = parts.find((p) => /[a-z]{3}/i.test(p) && !/^[A-Z]{1,3} ?[0-9]+$/.test(p)) || parts[0];
+    km[name] = (km[name] || 0) + (s.distance_km || 0);
+  }
   const top = Object.entries(km).sort((a, b) => b[1] - a[1])[0];
   return top && top[1] > 0.3 ? top[0] : '';
 }
