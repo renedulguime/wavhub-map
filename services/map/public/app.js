@@ -1578,8 +1578,18 @@ map.on('mouseleave', 'poi-label', () => { if (!state.measuring) map.getCanvas().
 // The time of the trip by each way of travelling, shown on the mode chips (like "🚗 12 min · 🚶 48 min").
 // The other modes are asked once per trip, after the chosen mode's route is on screen.
 let modeTimesFor = '';
-const setModeTime = (mode, seconds) => { const s = document.querySelector(`.mode[data-mode="${mode}"] small`); if (s) s.textContent = seconds ? fmtTime(seconds) : ''; };
-function clearModeTimes() { modeTimesFor = ''; document.querySelectorAll('.mode small').forEach((s) => { s.textContent = ''; }); }
+const DRIVING = ['car', 'motorcycle', 'truck', 'bus'];
+/** How much longer driving takes right now than at normal speeds (1 = no traffic data, or not a driving mode). */
+const trafficFactor = (mode = state.mode) => (DRIVING.includes(mode) && state.trafficFactor > 0 ? state.trafficFactor : 1);
+const modeSeconds = {}; // time at normal speeds per mode, for the trip on screen
+function paintModeTimes() {
+  for (const chip of document.querySelectorAll('.mode')) {
+    const sec = modeSeconds[chip.dataset.mode];
+    chip.querySelector('small').textContent = sec ? fmtTime(sec * trafficFactor(chip.dataset.mode)) : '';
+  }
+}
+const setModeTime = (mode, seconds) => { modeSeconds[mode] = seconds || 0; paintModeTimes(); };
+function clearModeTimes() { modeTimesFor = ''; for (const m of Object.keys(modeSeconds)) delete modeSeconds[m]; paintModeTimes(); }
 async function loadModeTimes(pts, options) {
   const key = JSON.stringify([pts.map((p) => [p.lon.toFixed(5), p.lat.toFixed(5)]), options]);
   if (key === modeTimesFor) return;
@@ -1808,6 +1818,7 @@ async function computeRoute() {
   state.routes = [];
   state.trafficEta = null;
   state.trafficAsked = '';
+  if (!state.nav) state.trafficFactor = 1;
   $('#nav-start').classList.add('hidden');
   $('#route-share').classList.add('hidden');
   $('#optimize').classList.toggle('hidden', !(cfg.routing && pts.length >= 4 && state.stops.every(Boolean)));
@@ -1856,8 +1867,11 @@ async function loadTrafficEta(pts) {
     const eta = await api(`/api/traffic/eta?mode=${state.mode}&points=${asked.split('|')[1]}`);
     if (state.trafficAsked !== asked) return; // the trip changed meanwhile
     state.trafficEta = eta;
-    showTrafficEta();
-  } catch { /* no traffic data right now: the normal time stays */ }
+    const base = state.routes[0]?.duration_s;
+    state.trafficFactor = base ? Math.min(6, Math.max(0.8, eta.duration_s / base)) : 1;
+    drawRoutes(false); // the cards, the mode chips and the navigation bar now show the time with traffic
+    paintModeTimes();
+  } catch { if (!state.nav) state.trafficFactor = 1; /* no traffic data right now: the normal time stays */ }
 }
 function showTrafficEta() {
   $('#routes').querySelector('.traffic-eta')?.remove();
@@ -1866,7 +1880,7 @@ function showTrafficEta() {
   const slow = Math.round(eta.delay_s / 60);
   const level = slow >= 15 ? 'heavy' : slow >= 5 ? 'some' : 'clear';
   const box = el('div', { className: `traffic-eta ${level}` });
-  box.innerHTML = `<b>🚦 With traffic now: ${fmtTime(eta.duration_s)}</b><span>${slow >= 2 ? `${fmtTime(eta.delay_s)} slower than usual` : 'no delays on the way'} · arrive ${fmtClock(eta.duration_s)} · ${esc(eta.provider)}</span>`;
+  box.innerHTML = `<b>🚦 ${slow >= 15 ? 'Heavy traffic' : slow >= 5 ? 'Some traffic' : 'Traffic is light'}${slow >= 2 ? `: ${fmtTime(eta.delay_s)} slower than usual` : ''}</b><span>Times below include live traffic · ${esc(eta.provider)}</span>`;
   $('#routes').prepend(box);
 }
 function viaRoad(r) {
@@ -1893,7 +1907,8 @@ function drawRoutes(fit) {
   $('#routes').replaceChildren(...routes.map((r, i) => {
     const b = el('button', { className: `route-card${i === activeRoute ? ' on' : ''}` });
     const via = viaRoad(r);
-    b.innerHTML = `<div class="big">${fmtTime(r.duration_s)}${via ? `<span class="via">via ${esc(via)}</span>` : ''}</div><div class="sub">${fmtKm(r.distance_km)} · arrive ${fmtClock(r.duration_s)}${r.has_toll ? ' · toll' : ''}${r.has_ferry ? ' · ferry' : ''}${i ? ' · alternative' : ' · fastest'}</div>`;
+    const secs = r.duration_s * trafficFactor();
+    b.innerHTML = `<div class="big">${fmtTime(secs)}${via ? `<span class="via">via ${esc(via)}</span>` : ''}</div><div class="sub">${fmtKm(r.distance_km)} · arrive ${fmtClock(secs)}${r.has_toll ? ' · toll' : ''}${r.has_ferry ? ' · ferry' : ''}${i ? ' · alternative' : ' · fastest'}</div>`;
     b.onclick = () => { state.activeRoute = i; drawRoutes(false); };
     return b;
   }));
@@ -1999,7 +2014,7 @@ function navRemaining(nav, toNext) {
   const cur = steps[nav.idx];
   if (cur?.distance_km) s += cur.duration_s * Math.min(1, toNext / (cur.distance_km * 1000));
   for (let i = nav.idx + 1; i < steps.length; i++) { km += steps[i].distance_km; s += steps[i].duration_s; }
-  return { km, s };
+  return { km, s: s * trafficFactor() };
 }
 
 function renderNav(toNext) {
@@ -2018,7 +2033,8 @@ function renderNav(toNext) {
     const left = navRemaining(nav, next ? toNext : 0);
     $('#nav-remaining').textContent = `${fmtTime(left.s)} · ${fmtKm(left.km)} · arrive ${fmtClock(left.s)}`;
   } else {
-    $('#nav-remaining').textContent = `${fmtTime(nav.route.duration_s)} · ${fmtKm(nav.route.distance_km)} · arrive ${fmtClock(nav.route.duration_s)}`;
+    const total = nav.route.duration_s * trafficFactor();
+    $('#nav-remaining').textContent = `${fmtTime(total)} · ${fmtKm(nav.route.distance_km)} · arrive ${fmtClock(total)}`;
   }
 }
 
