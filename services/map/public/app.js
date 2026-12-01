@@ -152,7 +152,7 @@ const trafficOn = () => !!cfg.traffic && (state.traffic || !!state.trafficAuto);
 function setTrafficAuto(on) {
   if (!cfg.traffic || !!state.trafficAuto === on) return;
   state.trafficAuto = on;
-  if (map.isStyleLoaded()) applyTraffic();
+  try { applyTraffic(); } catch { /* style not ready yet: the style.load handler draws it */ }
 }
 function applyTraffic() {
   if (map.getLayer('traffic')) map.removeLayer('traffic');
