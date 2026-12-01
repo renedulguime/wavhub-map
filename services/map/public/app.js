@@ -1578,9 +1578,16 @@ map.on('mouseleave', 'poi-label', () => { if (!state.measuring) map.getCanvas().
 // The time of the trip by each way of travelling, shown on the mode chips (like "🚗 12 min · 🚶 48 min").
 // The other modes are asked once per trip, after the chosen mode's route is on screen.
 let modeTimesFor = '';
-const DRIVING = ['car', 'motorcycle', 'truck', 'bus'];
+const DRIVING = ['car', 'motorcycle', 'truck', 'bus', 'tricycle']; // modes that sit in the same traffic
+const TRAFFIC_MODES = ['car', 'motorcycle', 'truck', 'bus']; // modes the traffic provider can be asked about
 /** How much longer driving takes right now than at normal speeds (1 = no traffic data, or not a driving mode). */
-const trafficFactor = (mode = state.mode) => (DRIVING.includes(mode) && state.trafficFactor > 0 ? state.trafficFactor : 1);
+function trafficFactor(mode = state.mode) {
+  if (!DRIVING.includes(mode)) return 1;
+  const eta = state.trafficEta;
+  const base = eta && modeSeconds[eta.mode];
+  if (base) return (state.lastFactor = Math.min(6, Math.max(0.8, eta.duration_s / base)));
+  return state.nav ? state.lastFactor || 1 : 1; // rerouting while driving: the last known factor until the new one arrives
+}
 const modeSeconds = {}; // time at normal speeds per mode, for the trip on screen
 function paintModeTimes() {
   for (const chip of document.querySelectorAll('.mode')) {
@@ -1818,7 +1825,7 @@ async function computeRoute() {
   state.routes = [];
   state.trafficEta = null;
   state.trafficAsked = '';
-  if (!state.nav) state.trafficFactor = 1;
+  if (!state.nav) state.lastFactor = 1;
   $('#nav-start').classList.add('hidden');
   $('#route-share').classList.add('hidden');
   $('#optimize').classList.toggle('hidden', !(cfg.routing && pts.length >= 4 && state.stops.every(Boolean)));
@@ -1860,23 +1867,22 @@ async function computeRoute() {
 /** "With traffic now: 1 h 10 min · 23 min slower than usual" for the trip on screen (driving modes only). */
 async function loadTrafficEta(pts) {
   state.trafficEta = null;
-  if (!cfg.traffic?.eta || !['car', 'motorcycle', 'truck', 'bus'].includes(state.mode)) return;
-  const asked = `${state.mode}|${pts.map((p) => `${p.lon.toFixed(5)},${p.lat.toFixed(5)}`).join(';')}`;
+  if (!cfg.traffic?.eta) return;
+  const etaMode = TRAFFIC_MODES.includes(state.mode) ? state.mode : 'car';
+  const asked = `${etaMode}|${pts.map((p) => `${p.lon.toFixed(5)},${p.lat.toFixed(5)}`).join(';')}`;
   state.trafficAsked = asked;
   try {
-    const eta = await api(`/api/traffic/eta?mode=${state.mode}&points=${asked.split('|')[1]}`);
+    const eta = await api(`/api/traffic/eta?mode=${etaMode}&points=${asked.split('|')[1]}`);
     if (state.trafficAsked !== asked) return; // the trip changed meanwhile
     state.trafficEta = eta;
-    const base = state.routes[0]?.duration_s;
-    state.trafficFactor = base ? Math.min(6, Math.max(0.8, eta.duration_s / base)) : 1;
     drawRoutes(false); // the cards, the mode chips and the navigation bar now show the time with traffic
     paintModeTimes();
-  } catch { if (!state.nav) state.trafficFactor = 1; /* no traffic data right now: the normal time stays */ }
+  } catch { /* no traffic data right now: the normal times stay */ }
 }
 function showTrafficEta() {
   $('#routes').querySelector('.traffic-eta')?.remove();
   const eta = state.trafficEta;
-  if (!eta || !state.routes.length) return;
+  if (!eta || !state.routes.length || !DRIVING.includes(state.mode)) return;
   const slow = Math.round(eta.delay_s / 60);
   const level = slow >= 15 ? 'heavy' : slow >= 5 ? 'some' : 'clear';
   const box = el('div', { className: `traffic-eta ${level}` });
