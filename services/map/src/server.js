@@ -274,6 +274,49 @@ app.get('/api/transit/search', (req, res) => {
   res.json({ query: q, routes: transit.search(q.slice(0, 80), num(req.query.limit, 1, 50) || 20) });
 });
 
+// ---------- live traffic (TomTom) ----------
+// The browser asks this server; the server asks TomTom with the key. So the key is not in the page,
+// and nobody can spend the daily allowance except through here (which is rate-limited per address).
+if (config.tomtomKey) {
+  const trafficHits = new Map();
+  setInterval(() => trafficHits.clear(), 60_000).unref();
+  const trafficLimit = (req, res, next) => {
+    const n = (trafficHits.get(req.ip) || 0) + 1;
+    trafficHits.set(req.ip, n);
+    return n > 900 ? res.status(429).set('cache-control', 'no-store').end() : next();
+  };
+  const tomtom = (pathAndQuery) => fetch(`https://api.tomtom.com${pathAndQuery}${pathAndQuery.includes('?') ? '&' : '?'}key=${encodeURIComponent(config.tomtomKey)}`, { signal: AbortSignal.timeout(8000) });
+  // the provider said no (bad key, allowance used up) or did not answer: never an error page with details
+  const trafficDown = (res, status) => res.status(status === 403 || status === 429 ? 503 : 502).set('cache-control', 'no-store').json({ error: 'Traffic data is not available right now' });
+
+  app.get('/traffic/:z/:x/:y.png', trafficLimit, wrap(async (req, res) => {
+    const t = tileAddress(req);
+    if (!t || t[0] > 22) return res.sendStatus(400);
+    let r;
+    try { r = await tomtom(`/traffic/map/4/tile/flow/relative0/${t[0]}/${t[1]}/${t[2]}.png?tileSize=512`); } catch { return trafficDown(res, 0); }
+    if (!r.ok) return trafficDown(res, r.status);
+    // kept by the visitor's own browser for two minutes; not stored by the CDN (traffic goes stale fast)
+    res.set({ 'content-type': 'image/png', 'cache-control': 'private, max-age=120' });
+    res.send(Buffer.from(await r.arrayBuffer()));
+  }));
+
+  const TOMTOM_MODES = { car: 'car', motorcycle: 'motorcycle', truck: 'truck', bus: 'bus' };
+  app.get('/api/traffic/eta', wrap(async (req, res) => {
+    const points = parsePoints(req.query.points);
+    const mode = TOMTOM_MODES[req.query.mode] || null;
+    if (!points || points.length < 2 || points.length > 10) return bad(res, 'points: 2-10 points as "lon,lat;lon,lat"');
+    if (!mode) return bad(res, `mode: one of ${Object.keys(TOMTOM_MODES).join(', ')}`);
+    let r;
+    try { r = await tomtom(`/routing/1/calculateRoute/${points.map(([lon, lat]) => `${lat},${lon}`).join(':')}/json?traffic=true&travelMode=${mode}&routeType=fastest`); } catch { return trafficDown(res, 0); }
+    if (!r.ok) return trafficDown(res, r.status);
+    const s = (await r.json().catch(() => ({}))).routes?.[0]?.summary;
+    if (!s || !Number.isFinite(s.travelTimeInSeconds)) return trafficDown(res, 0);
+    const delay = Math.max(0, Math.round(s.trafficDelayInSeconds || 0));
+    res.set('cache-control', 'private, max-age=60');
+    res.json({ provider: 'TomTom', mode: req.query.mode, duration_s: Math.round(s.travelTimeInSeconds), delay_s: delay, distance_km: +(s.lengthInMeters / 1000).toFixed(2) });
+  }));
+}
+
 // ---------- official areas (PSGC) and their boundaries ----------
 // public reference data, the same for everyone - unless API keys are on, then answers stay private
 const PSGC_CACHE = config.apiKeys.size ? 'no-store' : 'public, max-age=3600, stale-while-revalidate=86400';

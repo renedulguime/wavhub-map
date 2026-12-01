@@ -75,6 +75,7 @@ baked into the Docker image, so no Railway volume is needed.
 | `RATE_LIMIT_PER_MINUTE` | Per-IP API limit (default 300) |
 | `PUBLIC_URL` | Force the public base URL used inside style JSON (normally auto-detected) |
 | `SATELLITE_TILE_URL`, `SATELLITE_ATTRIBUTION`, `SATELLITE_MAXZOOM` | Imagery provider for the Satellite style (`{z}/{x}/{y}` raster tile URL). Default: Esri World Imagery |
+| `TOMTOM_KEY` | TomTom API key (kept on the server, never sent to browsers). Turns on the Traffic layer (flow tiles fetched through `/traffic/{z}/{x}/{y}.png`) and "time with traffic" on routes (`/api/traffic/eta`). Check TomTom's terms for commercial use. |
 | `TRAFFIC_TILE_URL`, `TRAFFIC_ATTRIBUTION`, `TRAFFIC_MAXZOOM`, `TRAFFIC_TILE_SIZE`, `TRAFFIC_REFRESH_SECONDS` | Live traffic overlay: a transparent `{z}/{x}/{y}` raster tile URL from a traffic provider (with its key). When set, a **Traffic** toggle and legend appear in the map. Empty = no traffic |
 | `MAPILLARY_TOKEN` | Mapillary client access token (public by design). When set, **Street view** appears on place cards, in the right-click menu and as a coverage layer |
 | `TERRAIN_TILE_URL`, `TERRAIN_ENCODING`, `TERRAIN_MAXZOOM`, `TERRAIN_ATTRIBUTION` | Elevation tiles for the **Terrain** layer (hillshade + 3D). Default: Terrain Tiles from the AWS Open Data registry. `TERRAIN_TILE_URL=off` removes the toggle |

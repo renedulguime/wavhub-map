@@ -28,7 +28,11 @@ export const config = {
     ? { url: env.SATELLITE_TILE_URL, maxzoom: Number(env.SATELLITE_MAXZOOM || 18), attribution: env.SATELLITE_ATTRIBUTION || (/arcgis/i.test(env.SATELLITE_TILE_URL) ? ESRI_ATTRIBUTION : 'Imagery provider') }
     : undefined,
   // Live traffic overlay (transparent raster tiles from a traffic provider). Empty = no Traffic toggle.
-  traffic: env.TRAFFIC_TILE_URL
+  // TomTom key (kept on the server): turns on the Traffic layer and "time with traffic" for routes.
+  tomtomKey: (env.TOMTOM_KEY || '').trim(),
+  traffic: !env.TRAFFIC_TILE_URL && (env.TOMTOM_KEY || '').trim()
+    ? { url: '/traffic/{z}/{x}/{y}.png', maxzoom: 18, tileSize: 512, attribution: '© TomTom', refreshSeconds: Number(env.TRAFFIC_REFRESH_SECONDS || 120), eta: true }
+    : env.TRAFFIC_TILE_URL
     ? {
         url: env.TRAFFIC_TILE_URL,
         maxzoom: Number(env.TRAFFIC_MAXZOOM || 18),

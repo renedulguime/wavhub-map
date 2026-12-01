@@ -153,7 +153,7 @@ function applyTraffic() {
   $('#traffic-legend').classList.toggle('hidden', !state.traffic);
   if (!state.traffic || !cfg.traffic) return;
   map.addSource('traffic', {
-    type: 'raster', tiles: [cfg.traffic.url], tileSize: cfg.traffic.tileSize || 256,
+    type: 'raster', tiles: [cfg.traffic.url.startsWith('/') ? location.origin + cfg.traffic.url : cfg.traffic.url], tileSize: cfg.traffic.tileSize || 256,
     maxzoom: cfg.traffic.maxzoom || 18, attribution: cfg.traffic.attribution,
   });
   // below the first label layer so street and place names stay readable
@@ -1806,6 +1806,8 @@ async function computeRoute() {
   $('#routes').replaceChildren();
   $('#steps').replaceChildren();
   state.routes = [];
+  state.trafficEta = null;
+  state.trafficAsked = '';
   $('#nav-start').classList.add('hidden');
   $('#route-share').classList.add('hidden');
   $('#optimize').classList.toggle('hidden', !(cfg.routing && pts.length >= 4 && state.stops.every(Boolean)));
@@ -1837,12 +1839,36 @@ async function computeRoute() {
     const options = { avoid_tolls: $('#avoid-tolls').checked, avoid_ferries: $('#avoid-ferries').checked, avoid_highways: $('#avoid-highways').checked };
     loadModeTimes(pts, options).then(() => setModeTime(state.mode, state.routes[0]?.duration_s));
     setModeTime(state.mode, res.routes[0]?.duration_s);
+    loadTrafficEta(pts);
   } catch (e) {
     state.autoNav = false;
     $('#routes').replaceChildren(el('div', { className: 'note', textContent: `No route found: ${e.message}` }));
   }
 }
 
+/** "With traffic now: 1 h 10 min · 23 min slower than usual" for the trip on screen (driving modes only). */
+async function loadTrafficEta(pts) {
+  state.trafficEta = null;
+  if (!cfg.traffic?.eta || !['car', 'motorcycle', 'truck', 'bus'].includes(state.mode)) return;
+  const asked = `${state.mode}|${pts.map((p) => `${p.lon.toFixed(5)},${p.lat.toFixed(5)}`).join(';')}`;
+  state.trafficAsked = asked;
+  try {
+    const eta = await api(`/api/traffic/eta?mode=${state.mode}&points=${asked.split('|')[1]}`);
+    if (state.trafficAsked !== asked) return; // the trip changed meanwhile
+    state.trafficEta = eta;
+    showTrafficEta();
+  } catch { /* no traffic data right now: the normal time stays */ }
+}
+function showTrafficEta() {
+  $('#routes').querySelector('.traffic-eta')?.remove();
+  const eta = state.trafficEta;
+  if (!eta || !state.routes.length) return;
+  const slow = Math.round(eta.delay_s / 60);
+  const level = slow >= 15 ? 'heavy' : slow >= 5 ? 'some' : 'clear';
+  const box = el('div', { className: `traffic-eta ${level}` });
+  box.innerHTML = `<b>🚦 With traffic now: ${fmtTime(eta.duration_s)}</b><span>${slow >= 2 ? `${fmtTime(eta.delay_s)} slower than usual` : 'no delays on the way'} · arrive ${fmtClock(eta.duration_s)} · ${esc(eta.provider)}</span>`;
+  $('#routes').prepend(box);
+}
 function viaRoad(r) {
   const km = {};
   for (const s of r.steps || []) {
@@ -1871,6 +1897,7 @@ function drawRoutes(fit) {
     b.onclick = () => { state.activeRoute = i; drawRoutes(false); };
     return b;
   }));
+  showTrafficEta();
   const r = routes[activeRoute];
   $('#nav-start').classList.toggle('hidden', !r);
   $('#route-share').classList.toggle('hidden', !r);
