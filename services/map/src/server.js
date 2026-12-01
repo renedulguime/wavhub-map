@@ -287,7 +287,7 @@ if (config.tomtomKey) {
   };
   const tomtom = (pathAndQuery) => fetch(`https://api.tomtom.com${pathAndQuery}${pathAndQuery.includes('?') ? '&' : '?'}key=${encodeURIComponent(config.tomtomKey)}`, { signal: AbortSignal.timeout(8000) });
   // the provider said no (bad key, allowance used up) or did not answer: never an error page with details
-  const trafficDown = (res, status) => res.status(status === 403 || status === 429 ? 503 : 502).set('cache-control', 'no-store').json({ error: 'Traffic data is not available right now' });
+  const trafficDown = (res, status) => res.status([401, 403, 429].includes(status) ? 503 : 502).set('cache-control', 'no-store').json({ error: 'Traffic data is not available right now' });
 
   app.get('/traffic/:z/:x/:y.png', trafficLimit, wrap(async (req, res) => {
     const t = tileAddress(req);
