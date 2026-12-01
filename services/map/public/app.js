@@ -769,7 +769,7 @@ function showPlace(p) {
     ${status ? `<div class="open-line ${status.open ? 'is-open' : 'is-closed'}">${status.text}</div>` : ''}
     <div class="actions">
       <button class="btn primary" data-a="to">Directions</button>
-      <button class="btn" data-a="from">Start here</button>
+      <button class="btn" data-a="go" title="Navigate from where you are to this place">▶ Start</button>
       <button class="btn${isSaved(p) ? ' saved' : ''}" data-a="save">${isSaved(p) ? '★ Saved' : '☆ Save'}</button>
       ${phone.length >= 7 ? `<a class="btn" href="tel:${phone}">Call</a>` : ''}
       <button class="btn" data-a="share">Share</button>
@@ -779,6 +779,7 @@ function showPlace(p) {
       <dt>Coords</dt><dd>${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}</dd></dl>
     <div class="official hidden" id="place-official"></div>
     <div class="actions more">
+      <button class="btn" data-a="from" title="Use this place as the starting point">Route from here</button>
       ${cfg.mapillary ? '<button class="btn" data-a="sv">Street view</button>' : ''}
       <button class="btn" data-a="iso">Reachable area</button>
       <button class="btn" data-a="copy">Copy coords</button>
@@ -804,6 +805,12 @@ function showPlace(p) {
   const at = { lon: p.lon, lat: p.lat, label: p.name };
   box.querySelector('[data-a=to]').onclick = () => openDirections(null, at);
   box.querySelector('[data-a=from]').onclick = () => openDirections(at, null);
+  box.querySelector('[data-a=go]').onclick = () => {
+    // phones only let a page talk after a tap: say nothing now, so the directions can be spoken in a moment
+    try { speechSynthesis?.speak(new SpeechSynthesisUtterance('')); } catch { /* voice is optional */ }
+    state.autoNav = true; // start turn-by-turn as soon as the route is there
+    openDirections(null, at);
+  };
   box.querySelector('[data-a=iso]').onclick = () => isochrone(at);
   box.querySelector('[data-a=save]').onclick = (e) => {
     const on = toggleSaved(p);
@@ -1602,6 +1609,7 @@ function openDirections(from, to) {
   if (!cfg.routing) toast('Directions are not enabled on this server yet (routing service offline).', 3500);
   $('#view-search').classList.add('hidden');
   $('#view-route').classList.remove('hidden');
+  if (!to) state.autoNav = false;
   hoverPin(null);
   const me = () => (userPos ? { lon: userPos[0], lat: userPos[1], label: 'My location' } : null);
   if (from || to) {
@@ -1625,10 +1633,14 @@ function locateStart() {
     state.stops[0] = { lon: userPos[0], lat: userPos[1], label: 'My location' };
     renderStops();
     computeRoute();
-  }, () => { /* no permission: the hint under the boxes says what to do */ }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+  }, (err) => {
+    state.autoNav = false;
+    toast(err.code === 1 ? 'Allow location access for this site, or choose a starting point.' : 'Could not find your location. Choose a starting point.', 4500);
+  }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
 }
 $('#btn-directions').onclick = () => openDirections();
 $('#route-back').onclick = () => {
+  state.autoNav = false;
   state.stops = [null, null];
   $('#stop-results').replaceChildren();
   renderStops();
@@ -1821,10 +1833,12 @@ async function computeRoute() {
     state.routes = res.routes;
     state.activeRoute = 0;
     drawRoutes(true);
+    if (state.autoNav) { state.autoNav = false; if (state.routes.length) startNav(); }
     const options = { avoid_tolls: $('#avoid-tolls').checked, avoid_ferries: $('#avoid-ferries').checked, avoid_highways: $('#avoid-highways').checked };
     loadModeTimes(pts, options).then(() => setModeTime(state.mode, state.routes[0]?.duration_s));
     setModeTime(state.mode, res.routes[0]?.duration_s);
   } catch (e) {
+    state.autoNav = false;
     $('#routes').replaceChildren(el('div', { className: 'note', textContent: `No route found: ${e.message}` }));
   }
 }
