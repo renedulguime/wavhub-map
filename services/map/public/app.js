@@ -147,23 +147,33 @@ map.on('style.load', addOverlays);
 // ---------------- live traffic ----------------
 // A transparent raster overlay from the traffic provider, drawn under the labels and refreshed
 // every couple of minutes. Only offered when the server has a traffic source configured.
+/** Traffic is drawn when the user switched it on, or by itself while a driving route is shown. */
+const trafficOn = () => !!cfg.traffic && (state.traffic || !!state.trafficAuto);
+function setTrafficAuto(on) {
+  if (!cfg.traffic || !!state.trafficAuto === on) return;
+  state.trafficAuto = on;
+  if (map.isStyleLoaded()) applyTraffic();
+}
 function applyTraffic() {
   if (map.getLayer('traffic')) map.removeLayer('traffic');
   if (map.getSource('traffic')) map.removeSource('traffic');
-  $('#traffic-legend').classList.toggle('hidden', !state.traffic);
-  if (!state.traffic || !cfg.traffic) return;
+  $('#traffic-legend').classList.toggle('hidden', !trafficOn());
+  if (!trafficOn()) return;
   map.addSource('traffic', {
     type: 'raster', tiles: [cfg.traffic.url.startsWith('/') ? location.origin + cfg.traffic.url : cfg.traffic.url], tileSize: cfg.traffic.tileSize || 256,
     maxzoom: cfg.traffic.maxzoom || 18, attribution: cfg.traffic.attribution,
   });
   // below the first label layer so street and place names stay readable
   const firstLabel = map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'wavhub')?.id;
-  map.addLayer({ id: 'traffic', type: 'raster', source: 'traffic', minzoom: 6, paint: { 'raster-opacity': 0.9, 'raster-fade-duration': 0 } }, firstLabel);
+  // With a route on screen the colours go on top of the blue line - otherwise the line would hide
+  // exactly the traffic that matters, the one on your own way.
+  const onTop = state.trafficAuto && map.getLayer('route-line');
+  map.addLayer({ id: 'traffic', type: 'raster', source: 'traffic', minzoom: 6, paint: { 'raster-opacity': onTop ? 1 : 0.9, 'raster-fade-duration': 0 } }, onTop ? undefined : firstLabel);
 }
 map.on('style.load', applyTraffic);
 if (cfg.traffic) {
   setInterval(() => {
-    if (state.traffic && !document.hidden && map.isStyleLoaded()) applyTraffic();
+    if (trafficOn() && !document.hidden && map.isStyleLoaded()) applyTraffic();
   }, (cfg.traffic.refreshSeconds || 120) * 1000);
 }
 
@@ -1831,6 +1841,7 @@ async function computeRoute() {
   $('#optimize').classList.toggle('hidden', !(cfg.routing && pts.length >= 4 && state.stops.every(Boolean)));
   if (pts.length < 2 || state.stops.some((s) => !s)) {
     clearModeTimes();
+    setTrafficAuto(false);
     const missing = state.stops.findIndex((s) => !s);
     const what = missing === 0 ? 'a starting point' : missing === state.stops.length - 1 ? 'a destination' : `stop ${missing}`;
     $('#routes').replaceChildren(el('div', { className: 'note route-hint', textContent: `Choose ${what}: type in the box above${missing === 0 ? ', pick “My location”,' : ''} or tap the place on the map.` }));
@@ -1858,6 +1869,7 @@ async function computeRoute() {
     loadModeTimes(pts, options).then(() => setModeTime(state.mode, state.routes[0]?.duration_s));
     setModeTime(state.mode, res.routes[0]?.duration_s);
     loadTrafficEta(pts);
+    setTrafficAuto(DRIVING.includes(state.mode));
   } catch (e) {
     state.autoNav = false;
     $('#routes').replaceChildren(el('div', { className: 'note', textContent: `No route found: ${e.message}` }));
@@ -1877,6 +1889,7 @@ async function loadTrafficEta(pts) {
     state.trafficEta = eta;
     drawRoutes(false); // the cards, the mode chips and the navigation bar now show the time with traffic
     paintModeTimes();
+    if (state.nav) { state.nav.factor = null; renderNav(state.nav.toNext ?? null); }
   } catch { /* no traffic data right now: the normal times stay */ }
 }
 function showTrafficEta() {
@@ -1982,6 +1995,8 @@ function startNav({ simulate = false } = {}) {
   stopNav();
   const nav = state.nav = { route, idx: 0, announced: new Set(), offRoute: 0, rerouting: false, follow: true, muted: saved('navMuted', '0') === '1', watch: null, marker: null, wake: null, pos: null };
   document.body.classList.add('navigating');
+  setTrafficAuto(DRIVING.includes(state.mode));
+  nav.trafficTimer = setInterval(refreshNavTraffic, 4 * 60 * 1000);
   for (const id of ['custom-pt', 'custom-label']) if (map.getLayer(id)) map.setFilter(id, ['!', ['get', 'bulk']]);
   $('#nav').classList.remove('hidden');
   $('#nav-mute').textContent = nav.muted ? '🔇' : '🔊';
@@ -2002,6 +2017,7 @@ function stopNav() {
   const nav = state.nav;
   if (!nav) return;
   if (nav.watch != null) navigator.geolocation.clearWatch(nav.watch);
+  clearInterval(nav.trafficTimer);
   nav.marker?.remove();
   nav.wake?.release().catch(() => {});
   try { speechSynthesis?.cancel(); } catch { /* ignore */ }
@@ -2013,14 +2029,33 @@ function stopNav() {
 }
 
 /** Distance and time left from the current position to the end of the route. */
-function navRemaining(nav, toNext) {
+function navRemainingRaw(nav, toNext) {
   const { steps } = nav.route;
   let km = toNext / 1000;
   let s = 0;
   const cur = steps[nav.idx];
   if (cur?.distance_km) s += cur.duration_s * Math.min(1, toNext / (cur.distance_km * 1000));
   for (let i = nav.idx + 1; i < steps.length; i++) { km += steps[i].distance_km; s += steps[i].duration_s; }
-  return { km, s: s * trafficFactor() };
+  return { km, s };
+}
+function navRemaining(nav, toNext) {
+  const raw = navRemainingRaw(nav, toNext);
+  return { km: raw.km, s: raw.s * (nav.factor || trafficFactor()) };
+}
+/** While driving: every few minutes ask how long the rest of the way takes in the traffic of that moment. */
+async function refreshNavTraffic() {
+  const nav = state.nav;
+  if (!nav || !nav.pos || nav.rerouting || !cfg.traffic?.eta || !DRIVING.includes(state.mode)) return;
+  const dest = state.stops[state.stops.length - 1];
+  const base = navRemainingRaw(nav, nav.toNext || 0).s;
+  if (!dest || base < 180) return; // nearly there: nothing left to correct
+  try {
+    const mode = TRAFFIC_MODES.includes(state.mode) ? state.mode : 'car';
+    const eta = await api(`/api/traffic/eta?mode=${mode}&points=${nav.pos[0].toFixed(5)},${nav.pos[1].toFixed(5)};${dest.lon.toFixed(5)},${dest.lat.toFixed(5)}`);
+    if (state.nav !== nav) return;
+    nav.factor = Math.min(6, Math.max(0.8, eta.duration_s / base));
+    renderNav(nav.toNext ?? null);
+  } catch { /* keep the last estimate */ }
 }
 
 function renderNav(toNext) {
@@ -2113,6 +2148,7 @@ async function onNavPosition(lon, lat, heading, accuracy = 10) {
       bearing: Number.isFinite(heading) && heading !== null ? heading : bearingTo(pos, next.location),
     });
   }
+  nav.toNext = toNext;
   renderNav(toNext);
 }
 
