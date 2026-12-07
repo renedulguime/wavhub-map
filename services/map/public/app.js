@@ -147,6 +147,8 @@ map.on('style.load', addOverlays);
 // ---------------- live traffic ----------------
 // A transparent raster overlay from the traffic provider, drawn under the labels and refreshed
 // every couple of minutes. Only offered when the server has a traffic source configured.
+/** The first name layer of the base map: overlays are added under it so names stay readable. */
+const firstLabelLayer = () => map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'wavhub')?.id;
 /** Traffic is drawn when the user switched it on, or by itself while a driving route is shown. */
 const trafficOn = () => !!cfg.traffic && (state.traffic || !!state.trafficAuto);
 function setTrafficAuto(on) {
@@ -164,7 +166,7 @@ function applyTraffic() {
     maxzoom: cfg.traffic.maxzoom || 18, attribution: cfg.traffic.attribution,
   });
   // below the first label layer so street and place names stay readable
-  const firstLabel = map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'wavhub')?.id;
+  const firstLabel = firstLabelLayer();
   // With a route on screen the colours go on top of the blue line - otherwise the line would hide
   // exactly the traffic that matters, the one on your own way.
   const onTop = state.trafficAuto && map.getLayer('route-line');
@@ -182,7 +184,7 @@ if (cfg.traffic) {
 function applyThematic() {
   for (const id of ['transit-case', 'transit-line', 'transit-stop', 'biking-case', 'biking-line']) if (map.getLayer(id)) map.removeLayer(id);
   if (!map.getSource('wavhub')) return;
-  const firstLabel = map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'wavhub')?.id;
+  const firstLabel = firstLabelLayer();
   const line = (id, filter, color, width, extra = {}) => map.addLayer({
     id, type: 'line', source: 'wavhub', 'source-layer': 'transportation', filter,
     layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -231,7 +233,7 @@ function applyRoutes() {
   $('#pt-legend').classList.toggle('hidden', !(state.routesOn && cfg.transit));
   if (!state.routesOn || !cfg.transit) return;
   map.addSource('pt', { type: 'vector', url: '/transit.json' });
-  const firstLabel = map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'wavhub')?.id;
+  const firstLabel = firstLabelLayer();
   // busier corridors (more routes on the same road) are drawn thicker
   const width = (lo, hi, base, per, max) => ['interpolate', ['linear'], ['zoom'], 7, lo, 11, hi, 16, ['min', max, ['+', base, ['*', per, ['get', 'n']]]]];
   map.addLayer({ id: 'pt-case', type: 'line', source: 'pt', 'source-layer': 'routes', minzoom: 11, layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -259,7 +261,7 @@ function applyAreas() {
   if (map.getSource('areas')) map.removeSource('areas');
   if (!cfg.areas || (!state.boundaries && !shownArea)) return;
   map.addSource('areas', { type: 'vector', url: '/boundaries.json' });
-  const firstLabel = map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'wavhub')?.id;
+  const firstLabel = firstLabelLayer();
   const onDark = ['dark', 'satellite'].includes(state.theme);
   const color = onDark ? '#e599f7' : '#862e9c';
   if (state.boundaries) {
@@ -599,7 +601,11 @@ async function showCoords({ lat, lon }, transient = false) {
 }
 
 const searchDots = (results) => { if (!activeCategory) setOverlay('nearby', { type: 'FeatureCollection', features: results.filter((r) => r.id != null && Number.isFinite(r.lon)).map((r) => ({ type: 'Feature', properties: { name: r.name, id: r.id }, geometry: { type: 'Point', coordinates: [r.lon, r.lat] } })) }); };
+let searchAbort = null;
 const runSearch = debounce(async () => {
+  searchAbort?.abort();
+  searchAbort = new AbortController();
+  const { signal } = searchAbort;
   const text = q.value.trim();
   $('#q-wrap').classList.remove('busy');
   if (!text.length) { searchDots([]); renderHome(); return; }
@@ -614,11 +620,11 @@ const runSearch = debounce(async () => {
   try {
     // places, plus jeepney / bus routes whose number, name, end points or operator match
     const [{ results }, routeHits, areaHits] = await Promise.all([
-      api(`/api/search?q=${encodeURIComponent(text)}&limit=8${focusParams()}`),
-      cfg.transit ? api(`/api/transit/search?q=${encodeURIComponent(text)}&limit=5`).then((r) => r.routes).catch(() => []) : [],
+      api(`/api/search?q=${encodeURIComponent(text)}&limit=8${focusParams()}`, { signal }),
+      cfg.transit ? api(`/api/transit/search?q=${encodeURIComponent(text)}&limit=5`, { signal }).then((r) => r.routes).catch(() => []) : [],
       // official areas by name, or one area by its 10-digit PSGC code
-      !cfg.areas ? [] : /^\d{10}$/.test(text) ? api(`/api/psgc/${text}`).then((a) => [a]).catch(() => [])
-        : api(`/api/psgc/search?q=${encodeURIComponent(text)}&limit=4`).then((r) => r.areas).catch(() => []),
+      !cfg.areas ? [] : /^\d{10}$/.test(text) ? api(`/api/psgc/${text}`, { signal }).then((a) => [a]).catch(() => [])
+        : api(`/api/psgc/search?q=${encodeURIComponent(text)}&limit=4`, { signal }).then((r) => r.areas).catch(() => []),
     ]);
     if (q.value.trim() !== text) return;
     $('#q-wrap').classList.remove('busy');
@@ -642,7 +648,11 @@ const runSearch = debounce(async () => {
       showRoute(r.id);
     });
     if (!items.length) resultsEl.replaceChildren(el('li', { className: 'note', textContent: 'No results. Try a street, barangay or city name.' }));
-  } catch (e) { $('#q-wrap').classList.remove('busy'); toast(e.message); }
+  } catch (e) {
+    if (e.name === 'AbortError' || signal.aborted) return; // replaced by a newer search
+    $('#q-wrap').classList.remove('busy');
+    toast(e.message);
+  }
 }, 180);
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition; // Chrome, Edge, Android, Safari
 const syncClear = () => { $('#q-clear').classList.toggle('hidden', !q.value); $('#q-mic').classList.toggle('hidden', !SpeechRec || !!q.value); };
@@ -1514,7 +1524,7 @@ function applyStreetCoverage() {
     type: 'vector', minzoom: 6, maxzoom: 13, attribution: '© <a href="https://www.mapillary.com/">Mapillary</a>',
     tiles: [`https://tiles.mapillary.com/maps/vtp/mly1_public/2/{z}/{x}/{y}?access_token=${encodeURIComponent(cfg.mapillary)}`],
   });
-  const firstLabel = map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'wavhub')?.id;
+  const firstLabel = firstLabelLayer();
   map.addLayer({ id: 'sv-seq', type: 'line', source: 'mly', 'source-layer': 'sequence', layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: { 'line-color': '#05cb63', 'line-opacity': 0.6, 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1, 14, 2, 18, 4] } }, firstLabel);
 }

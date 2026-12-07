@@ -429,18 +429,40 @@ app.get('/config.json', (req, res) => res.json(clientConfig()));
 // style while the (much larger) map library is still loading.
 const EARLY = "(function(){try{var s=localStorage,q=new URLSearchParams(location.search),t=q.get('style')||s.getItem('wavhub:theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');fetch('/styles/'+t+'.json?lang='+(s.getItem('wavhub:lang')||'en')+(s.getItem('wavhub:3d')==='1'?'&3d=1':''));fetch(location.origin+'/tiles.json');" + (config.satellite ? `if(t==='satellite'){var l=document.createElement('link');l.rel='preconnect';l.crossOrigin='';l.href=${JSON.stringify(new URL(config.satellite.url.replace(/[{}]/g, '')).origin)};document.head.appendChild(l)}` : '') + "}catch(e){}})();";
 const SHELL_FILES = ['index.html', 'app.js', 'app.css'].map((f) => path.join(config.publicDir, f));
-let shell = { stamp: '', parts: null };
+// The readable source stays in the repository; browsers get it minified (about a quarter fewer bytes
+// to download and a third less to parse). Without the minifier the files are served as they are.
+const minifier = await import('esbuild').then((m) => m.transformSync).catch(() => null);
+const mapLibVersion = JSON.parse(fs.readFileSync(fileURLToPath(import.meta.resolve('maplibre-gl/package.json')), 'utf8')).version;
+function minified(buf, loader) {
+  if (!minifier) return buf;
+  try { return Buffer.from(minifier(buf.toString('utf8'), { loader, minify: true, target: 'es2022', legalComments: 'none', ...(loader === 'js' ? { format: 'esm' } : {}) }).code); }
+  catch (e) { console.error(`Could not minify the ${loader} file, serving it as written:`, e.message); return buf; }
+}
+let shell = { stamp: '', parts: null, assets: {} };
 function pageShell() {
   const stamp = SHELL_FILES.map((f) => fs.statSync(f).mtimeMs).join('/');
   if (stamp !== shell.stamp) {
-    const [html, js, css] = SHELL_FILES.map((f) => fs.readFileSync(f));
+    const [html, jsSrc, cssSrc] = SHELL_FILES.map((f) => fs.readFileSync(f));
+    const js = minified(jsSrc, 'js'), css = minified(cssSrc, 'css');
     const v = (buf) => crypto.createHash('sha1').update(buf).digest('hex').slice(0, 10);
-    const page = html.toString('utf8').replaceAll('"/app.js"', `"/app.js?v=${v(js)}"`).replaceAll('"/app.css"', `"/app.css?v=${v(css)}"`);
+    const page = html.toString('utf8').replaceAll('"/app.js"', `"/app.js?v=${v(js)}"`).replaceAll('"/app.css"', `"/app.css?v=${v(css)}"`)
+      // the map's worker script (half a megabyte) starts downloading with the page instead of after the map library has run
+      .replace('<link rel="modulepreload" href="/app.js', `<link rel="modulepreload" href="/vendor/maplibre/maplibre-gl-worker.mjs?v=${mapLibVersion}" />\n  <link rel="modulepreload" href="/app.js`);
     const at = page.indexOf('<script src="/app.js');
-    shell = { stamp, parts: [page.slice(0, at), page.slice(at)] };
+    shell = { stamp, parts: [page.slice(0, at), page.slice(at)], assets: {
+      '/app.js': { body: js, type: 'text/javascript; charset=utf-8', v: v(js) },
+      '/app.css': { body: css, type: 'text/css; charset=utf-8', v: v(css) },
+    } };
   }
   return shell.parts;
 }
+app.get(['/app.js', '/app.css'], (req, res) => {
+  pageShell();
+  const asset = shell.assets[req.path];
+  // asked for by its version: it never changes at that address; otherwise always revalidated
+  res.set({ 'content-type': asset.type, 'cache-control': req.query.v === asset.v ? 'public, max-age=31536000, immutable' : 'no-cache' });
+  res.send(asset.body);
+});
 app.get('/', (req, res) => {
   const [head, tail] = pageShell();
   const cfg = JSON.stringify(clientConfig()).replace(/</g, '\\u003c');

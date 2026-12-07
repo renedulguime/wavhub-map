@@ -78,7 +78,7 @@ export class SearchIndex {
     if (!fs.existsSync(this.file)) return false;
     this.close();
     this.db = new DatabaseSync(this.file, { readOnly: true });
-    this.db.exec('PRAGMA mmap_size = 268435456; PRAGMA cache_size = -16000;');
+    this.db.exec('PRAGMA mmap_size = 1073741824; PRAGMA cache_size = -16000;');
     for (const { k, v } of this.db.prepare('SELECT k, v FROM meta').all()) this.meta[k] = v;
     // schema 2: ids are ordered by importance and the index has a grid-cell column (see build-search.mjs)
     this.fast = this.meta.schema === '2';
